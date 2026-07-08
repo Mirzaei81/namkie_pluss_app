@@ -1,0 +1,50 @@
+import 'dart:convert';
+import 'package:namaki_plus/config/api_config.dart';
+import 'package:namaki_plus/models/ticket.dart';
+import 'package:namaki_plus/services/api_client.dart';
+
+class TicketService {
+  TicketService._();
+  static final TicketService instance = TicketService._();
+
+  /// 🟢 Create Ticket
+  Future<void> createTicket({
+    required String title,
+    required String description,
+  }) async {
+    await ApiClient.instance.post(
+      ApiConfig.ticket,
+      body: {'title': title, 'description': description},
+      retry: false,
+    );
+  }
+
+  /// 🔵 Get all user tickets
+  Future<List<Ticket>> getTickets() async {
+    final response = await ApiClient.instance.get(ApiConfig.ticket);
+
+    return (response["ticket"] as List).map((e) => Ticket.fromJson(e)).toList();
+  }
+
+  /// 🟡 Update status / priority
+  Future<Ticket> updateTicket({
+    required String ticketId,
+    String? status,
+    String? priority,
+  }) async {
+    final response = await ApiClient.instance.patch(
+      ApiConfig.ticket + ticketId,
+      body: jsonEncode({
+        if (status != null) 'status': status,
+        if (priority != null) 'priority': priority,
+      }),
+    );
+
+    return Ticket.fromJson(response);
+  }
+
+  /// 🔴 Delete ticket
+  Future<void> deleteTicket(String ticketId) async {
+    await ApiClient.instance.delete(ApiConfig.ticket);
+  }
+}
