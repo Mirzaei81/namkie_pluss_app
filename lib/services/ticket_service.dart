@@ -2,21 +2,23 @@ import 'dart:convert';
 import 'package:namaki_plus/config/api_config.dart';
 import 'package:namaki_plus/models/ticket.dart';
 import 'package:namaki_plus/services/api_client.dart';
+import 'package:namaki_plus/services/chat_service.dart';
 
 class TicketService {
   TicketService._();
   static final TicketService instance = TicketService._();
 
   /// 🟢 Create Ticket
-  Future<void> createTicket({
+  Future<Ticket> createTicket({
     required String title,
     required String description,
   }) async {
-    await ApiClient.instance.post(
+    final res = await ApiClient.instance.post(
       ApiConfig.ticket,
       body: {'title': title, 'description': description},
       retry: false,
     );
+    return Ticket.fromJson(res["ticket"] as Map<String, dynamic>);
   }
 
   /// 🔵 Get all user tickets

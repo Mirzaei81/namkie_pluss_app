@@ -2,14 +2,18 @@
 // RecycleRequest model
 // ============================================================
 
+import 'dart:collection';
+
 class RequestOffer {
   final String id;
   final String requestId;
   final String buyerId;
   final String? buyerName;
   final num? buyerRating;
+  final num? buyerRatingCount;
   final num price;
-  final String? message;
+  final num weight;
+  String? message;
   final String status; // pending|accepted|rejected
   final String? createdAt;
 
@@ -19,7 +23,9 @@ class RequestOffer {
     required this.buyerId,
     this.buyerName,
     this.buyerRating,
+    this.buyerRatingCount = 0,
     required this.price,
+    required this.weight,
     this.message,
     required this.status,
     this.createdAt,
@@ -31,8 +37,12 @@ class RequestOffer {
     buyerId: (j['buyer_id'] ?? '').toString(),
     buyerName: j['buyer_name']?.toString(),
     buyerRating: (j['buyer_rating'] is num) ? j['buyer_rating'] as num : null,
+    buyerRatingCount: (j['buyer_rating_count'] is num)
+        ? j['buyer_rating'] as num
+        : null,
     price: (j['price'] ?? 0) as num,
-    message: j['message']?.toString(),
+    weight: (j['weight'] ?? 0) as num,
+    message: j['last_message']?.toString(),
     status: (j['status'] ?? 'pending').toString(),
     createdAt: j['created_at']?.toString(),
   );
@@ -50,15 +60,20 @@ class RequestOffer {
 
 class RecycleRequestItem {
   final String categoryId;
+  final String subCategoryId;
   final String categoryName;
+  final String subCategoryName;
   final String categoryIcon;
   final num quantity;
-  final num unitWeight;
   final num unitPrice;
   final num total;
+  num unitWeight;
+
   RecycleRequestItem({
     required this.categoryId,
+    required this.subCategoryId,
     required this.categoryName,
+    required this.subCategoryName,
     required this.categoryIcon,
     required this.quantity,
     required this.unitWeight,
@@ -68,7 +83,9 @@ class RecycleRequestItem {
   factory RecycleRequestItem.fromJson(Map<String, dynamic> j) =>
       RecycleRequestItem(
         categoryId: (j['category_id'] ?? '').toString(),
+        subCategoryId: (j['sub_category_id'] ?? '').toString(),
         categoryName: (j['name'] ?? '').toString(),
+        subCategoryName: (j['sub_category_name'] ?? '').toString(),
         categoryIcon: j["icon"] ?? '',
         quantity: (j['quantity'] ?? 0) as num,
         unitWeight: double.tryParse(j['unit_weight'] ?? "0") ?? 0 as num,
@@ -77,8 +94,11 @@ class RecycleRequestItem {
       );
   Map<String, dynamic> toJson() => {
     'category_id': categoryId,
+    "sub_category_id": subCategoryId,
     'category_name': categoryName,
+    'subcategory_name': subCategoryName,
     'quantity': quantity,
+    'unit_weight': unitWeight,
     'unit_price': unitPrice,
     'total': total,
   };
@@ -98,18 +118,18 @@ class RecycleRequest {
   final String id;
   final String userId;
   final String? sellerId;
+  final String? sellerName;
   final String? buyerId;
+  final String? buyerName;
   final String status; // pending|accepted|in_progress|completed|cancelled
-  final num? estimatedWeight;
+  num? estimatedWeight;
   final num? estimatedPrice;
-  final num? finalWeight;
   final num? finalPrice;
   final num? commissionAmount;
   final String? title;
   final String? note;
-  final double? latitude;
-  final double? longitude;
-  final String? address;
+  final LinkedHashSet<double?> latitude;
+  final LinkedHashSet<double?> longitude;
   final num totalAmount;
   final num commission;
   final num netAmount;
@@ -120,12 +140,19 @@ class RecycleRequest {
   final String? createdAt;
   final String? completedAt;
 
+  final num? finalWeight;
+  Set<String> address;
+  var sellerRated;
+  var buyerRated;
+
   RecycleRequest({
     required this.id,
     required this.title,
     required this.userId,
     this.sellerId,
+    this.sellerName,
     this.buyerId,
+    this.buyerName,
     required this.status,
     this.estimatedWeight,
     this.estimatedPrice,
@@ -133,9 +160,9 @@ class RecycleRequest {
     this.finalPrice,
     this.commissionAmount,
     this.note,
-    this.latitude,
-    this.longitude,
-    this.address,
+    required this.latitude,
+    required this.longitude,
+    required this.address,
     required this.totalAmount,
     required this.commission,
     required this.netAmount,
@@ -154,7 +181,9 @@ class RecycleRequest {
       title: (j["title"] ?? '').toString(),
       userId: (j['user_id'] ?? '').toString(),
       sellerId: j['seller_id']?.toString(),
+      sellerName: j['seller_name']?.toString(),
       buyerId: j['buyer_id']?.toString(),
+      buyerName: j['buyer_name']?.toString(),
       status: (j['status'] ?? 'pending').toString(),
       estimatedWeight: (j['estimated_weight'] is num)
           ? j['estimated_weight'] as num
@@ -165,16 +194,16 @@ class RecycleRequest {
       finalWeight: (j['final_weight'] is num) ? j['final_weight'] as num : null,
       finalPrice: (j['final_price'] is num) ? j['final_price'] as num : null,
       note: j['note']?.toString(),
-      latitude: (j['latitude'] is num)
-          ? (j['latitude'] as num).toDouble()
-          : null,
-      longitude: (j['longitude'] is num)
-          ? (j['longitude'] as num).toDouble()
-          : null,
+      latitude:
+          <double>{(j['latitude'] as num?)?.toDouble() ?? 35.6997}
+              as LinkedHashSet<double>,
+      longitude:
+          <double>{(j['longitude'] as num?)?.toDouble() ?? 51.3372}
+              as LinkedHashSet<double>,
       commissionAmount: (j['commission_amount'] is num)
           ? j['commission_amount'] as num
           : null,
-      address: j['address']?.toString(),
+      address: {j['address'] ?? ""},
       totalAmount: (j['total_amount'] ?? j["estimated_price"] ?? 0) as num,
       commission: (j['commission'] ?? 0) as num,
       netAmount: (j['net_amount'] ?? 0) as num,

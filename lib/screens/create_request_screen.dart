@@ -1,16 +1,25 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:namaki_plus/models/category.dart';
+import 'package:namaki_plus/models/recycle_request.dart';
+import 'package:namaki_plus/services/api_client.dart';
 import 'package:namaki_plus/services/map_service.dart';
+import 'package:namaki_plus/services/requests_service.dart';
+import 'package:namaki_plus/widget/image_picker_widget.dart';
 import 'package:provider/provider.dart';
 
-import '../models/models.dart';
-import '../services/local_store.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/widgets.dart';
 import 'verification_screen.dart';
-import 'location_picker_screen.dart';
 
 class CreateRequestScreen extends StatefulWidget {
   const CreateRequestScreen({super.key});
@@ -22,81 +31,112 @@ class CreateRequestScreen extends StatefulWidget {
 class _CreateRequestScreenState extends State<CreateRequestScreen> {
   Category? _category;
   String? _subtype;
+  String? _subtypeId;
   final _weight = TextEditingController();
-  final _address = TextEditingController();
+  final _price = TextEditingController();
+  final _address = List.generate(10, (_) => TextEditingController());
   final _note = TextEditingController();
-  double? _lat;
-  double? _lng;
-  String? _locLabel;
+  List<double> _lat = List.filled(10, 0);
+  List<double> _lng = List.filled(10, 0);
+  List<Timer?> _debounceTimer = List.filled(10, null);
+  final List<bool> _locked = List.filled(10, false);
+  int size = 1;
   bool _loading = false;
-  bool _locked = false;
+
+  @override
+  void initState() {
+    for (var i = 0; i < 10; i++) {
+      _debounceTimer[i] = Timer(Duration(seconds: 5), () async {
+        if (_address[i].text.isNotEmpty && _lat[i] == 0 && _lng[i] == 0) {
+          LatLng pos = await MapService.instance.requestLatLng(
+            _address[i].text.trim(),
+          );
+          _lat[i] = pos.latitude;
+          _lng[i] = pos.longitude;
+        }
+      });
+    }
+    setState(() {
+      _loading = false;
+    });
+    super.initState();
+  }
 
   @override
   void dispose() {
     _weight.dispose();
-    _address.dispose();
+    _price.dispose();
+    for (var addres in _address) {
+      addres.dispose();
+    }
     _note.dispose();
     super.dispose();
   }
 
-  Future<void> handleMapDiag(BuildContext context) async {
-    if (context.mounted && _address.text.isEmpty && !_locked) {
+  Future<void> handleMapDiag(BuildContext context, int idx) async {
+    if (context.mounted && _address[idx]!.text.isEmpty && !_locked[idx]) {
       setState(() {
-        _locked = true;
+        _locked[idx] = true;
       });
 
       var loc = await MapService.instance.getCurrentLocation();
       if (!mounted) return;
       if (!loc.$2) {
         ScaffoldMessenger.of(
+          // ignore: use_build_context_synchronously
           context,
         ).showSnackBar(SnackBar(content: Text('خطا در دریافت مختصات')));
         setState(() {
-          _locked = false;
+          _locked[idx] = false;
         });
         return;
       }
       MapService.instance.showMapDialog(
+        // ignore: use_build_context_synchronously
         context,
         loc.$1,
         callback: (context, loc) async {
           Navigator.of(context).pop();
 
           setState(() {
-            _locked = false;
+            _locked[idx] = false;
           });
+          print(loc);
           if (loc != null) {
-            _address.text = "در حال دریافت آدرس";
-            var result = await MapService.instance.requestAddress(loc);
-            _address.text = result.address;
+            _address[idx].text = "در حال دریافت آدرس";
+            try {
+              var result = await MapService.instance.requestAddress(loc);
+              _address[idx].text = result.address;
+              _lat[idx] = loc.latitude;
+              _lng[idx] = loc.longitude;
+            } catch (e) {
+              // TODO:check with real phone
+              _address[idx].text = "ادرس برسی شود";
+              print(e);
+            }
           }
         },
       );
     }
   }
 
+  void removeAddress(int idx) {
+    setState(() {
+      size -= 1;
+      _loading = false;
+    });
+  }
+
+  void addNewAddress() {
+    setState(() {
+      size += 1;
+      _loading = false;
+    });
+  }
+
   num get _total {
     final w = num.tryParse(_weight.text.trim()) ?? 0;
     return w * (_category?.basePrice ?? 0);
-  }
-
-  Future<void> _pickLocation() async {
-    final result = await Navigator.of(context).push<Map<String, dynamic>>(
-      MaterialPageRoute(
-        builder: (_) =>
-            LocationPickerScreen(initialLat: _lat, initialLng: _lng),
-      ),
-    );
-    if (result != null) {
-      setState(() {
-        _lat = result['lat'] as double?;
-        _lng = result['lng'] as double?;
-        _locLabel = result['label'] as String?;
-        if ((_address.text.trim().isEmpty) && _locLabel != null) {
-          _address.text = _locLabel!;
-        }
-      });
-    }
   }
 
   Future<void> _submit() async {
@@ -107,6 +147,11 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
       return;
     }
     if (_subtype == null) {
+      _toast('یک زیردسته بازیافت انتخاب کنید');
+      return;
+    }
+    print(_subtypeId);
+    if (_subtype == null || _subtype == null) {
       _toast('نوع بازیافت را مشخص کنید');
       return;
     }
@@ -115,51 +160,138 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
       _toast('مقدار را به‌درستی وارد کنید');
       return;
     }
-    if (_address.text.trim().length < 6) {
+    if (_address.sublist(0, size).any((e) => (e.text.trim().length < 6))) {
       _toast('آدرس را کامل وارد کنید');
       return;
     }
-    if (_lat == null || _lng == null) {
+    if (kDebugMode) {
+      _lat[0] = 35.6997;
+      _lng[0] = 51.3372;
+    }
+    if (_lat.length != _address.length ||
+        _lng.length != _address.length ||
+        _lat[0] == 0) {
       _toast('لطفاً موقعیت مکانی را روی نقشه مشخص کنید');
       return;
     }
     setState(() => _loading = true);
-    final req = CollectionRequest(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
-      sellerId: u.id,
-      sellerName: u.name,
-      sellerPhone: u.phone,
+    var item = RecycleRequestItem(
       categoryId: _category!.id,
-      categoryName: _category!.name,
-      categoryEmoji: _category!.icon,
-      subtype: _subtype!,
-      weight: w,
-      unit: _category!.unit,
-      pricePerUnit: _category!.basePrice,
-      address: _address.text.trim(),
-      lat: _lat,
-      lng: _lng,
-      note: _note.text.trim(),
+      subCategoryId: _subtypeId!,
+      categoryName: "",
+      categoryIcon: "",
+      quantity: 1,
+      unitWeight: num.tryParse(_weight.text) ?? 0,
+      unitPrice: num.tryParse(_price.text) ?? 0,
+      total: num.tryParse(_price.text) ?? 0,
+      subCategoryName: '',
     );
-    await app.createRequest(req);
+    var req = RecycleRequest(
+      id: "t",
+      address: _address.sublist(0, size).map((t) => t.text).toSet(),
+      title: '',
+      userId: app.user!.id,
+      status: 'pending',
+      latitude: _lat.sublist(0, size).toSet() as LinkedHashSet<double>,
+      longitude: _lng.sublist(0, size).toSet() as LinkedHashSet<double>,
+      totalAmount: double.tryParse(_price.text) ?? 0,
+      commission: 0,
+      netAmount: double.tryParse(_price.text) ?? 0,
+      items: {item},
+      offers: {},
+      photos: [],
+    );
+    try {
+      app.newRequest(
+        await RequestsService.instance.create(req, items: [item.toJson()]),
+      );
+    } on ApiException catch (e, s) {
+      print(s);
+      _toast(e.message);
+    } on Exception catch (e, s) {
+      print("$e, $s");
+      _toast("خطا در ثبت محصول");
+      setState(() {
+        _loading = false;
+      });
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _loading = false;
       _category = null;
       _subtype = null;
       _weight.clear();
-      _address.clear();
+      _address.forEach((a) => a.clear());
       _note.clear();
-      _lat = null;
-      _lng = null;
-      _locLabel = null;
+      _lat = List.filled(10, 0);
+      _lng = List.filled(10, 0);
     });
+    await Provider.of<AppState>(context, listen: false).loadAllRequests();
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('درخواست جمع‌آوری با موفقیت ثبت شد ✅'),
         backgroundColor: AppColors.success,
       ),
     );
+  }
+
+  final ImageProgressController _progressController = ImageProgressController();
+  List<String> _uploadedFileUrls = [];
+  List<File> _images = [];
+  final ImagePicker _picker = ImagePicker();
+  Future<void> _pickImage(int index, OverlayOptions option) async {
+    if (option == OverlayOptions.remove) {
+      setState(() {
+        _images.removeAt(index);
+      });
+      return;
+    }
+    try {
+      final XFile? image = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1920,
+        maxHeight: 1080,
+        imageQuality: 85,
+      );
+
+      if (image != null) {
+        final file = File(image.path);
+        setState(() {
+          if (option == OverlayOptions.edit) {
+            _images[index] = file;
+            _progressController.updateProgress(0, index);
+          } else {
+            _images.add(file);
+            _progressController.addProgress(0);
+          }
+        });
+        final i = _images.length - 1;
+        try {
+          final url = await RequestsService.instance.upload(file, (prog) {
+            _progressController.updateProgress(prog, i);
+          });
+          if (option == OverlayOptions.edit) {
+            setState(() => _uploadedFileUrls[index] = url);
+          } else {
+            setState(() => _uploadedFileUrls.add(url));
+          }
+        } catch (e) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: AppColors.error,
+              content: Text(
+                'خطا در ارسال: $e',
+                style: TextStyle(color: AppColors.errorSoft),
+              ),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      print(e);
+    }
   }
 
   void _toast(String m) => ScaffoldMessenger.of(
@@ -218,13 +350,36 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
                       FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
                     ],
                     decoration: InputDecoration(
-                      hintText: 'مقدار',
+                      hintText: 'مقدار ',
                       prefixIcon: const Icon(Icons.scale_rounded),
-                      suffixText: _category?.unit == 'piece'
-                          ? 'عدد'
-                          : 'کیلوگرم',
+                      suffixText: 'لطفا بیش از یک کیلو ',
                     ),
                   ),
+                  // const SizedBox(height: 20),
+                  // const SectionHeader(
+                  //   title: 'قیمت',
+                  //   icon: Icons.attach_money_outlined,
+                  // ),
+                  // const SizedBox(height: 12),
+                  // TextField(
+                  //   controller: _price,
+                  //   keyboardType: TextInputType.number,
+                  //   style: const TextStyle(
+                  //     fontSize: 18,
+                  //     color: Colors.black,
+                  //     fontWeight: FontWeight.w700,
+                  //     letterSpacing: 1.5,
+                  //   ),
+
+                  //   inputFormatters: [
+                  //     FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                  //   ],
+                  //   decoration: InputDecoration(
+                  //     hintText: 'قیمت',
+                  //     prefixIcon: const Icon(Icons.attach_money_outlined),
+                  //     suffixText: 'تومان',
+                  //   ),
+                  // ),
                   if (_category != null && _total > 0) ...[
                     const SizedBox(height: 12),
                     Container(
@@ -262,30 +417,32 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
                     icon: Icons.location_on_rounded,
                   ),
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: _address,
-                    maxLines: 2,
-                    style: TextStyle(color: Colors.black),
-                    decoration: InputDecoration(
-                      hintText: 'آدرس محل تحویل',
-                      prefixIcon: GestureDetector(
-                        onTap: () async {
-                          await handleMapDiag(context);
-                        },
-                        child: !_locked
-                            ? Icon(Icons.location_on)
-                            : const Center(
-                                child: SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(),
-                                ),
-                              ),
-                      ),
-                    ),
+                  for (int i = 0; i < size; i++)
+                    Column(children: [_locationCard(i), SizedBox(height: 8)]),
+                  const SizedBox(height: 20),
+                  size == 10
+                      ? SizedBox.shrink()
+                      : ElevatedButton(
+                          onPressed: addNewAddress,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text("اضافه کردن ادرس جدید"),
+                              SizedBox(width: 4),
+                              Icon(Icons.add, size: 24),
+                            ],
+                          ),
+                        ),
+                  const SizedBox(height: 20),
+                  const SectionHeader(
+                    title: 'تصاویر (اختیاری)',
+                    icon: Icons.image,
                   ),
-                  const SizedBox(height: 12),
-                  _locationCard(),
+                  ImageUploadWidget(
+                    images: _images,
+                    onUploadMore: _pickImage,
+                    controller: _progressController,
+                  ),
                   const SizedBox(height: 20),
                   const SectionHeader(
                     title: 'توضیحات (اختیاری)',
@@ -320,7 +477,7 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
   }
 
   Widget _categoryGrid() {
-    final cats = Provider.of<LocalStore>(context).categories;
+    final cats = Provider.of<AppState>(context).categories;
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -329,7 +486,7 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
         crossAxisCount: 3,
         mainAxisSpacing: 10,
         crossAxisSpacing: 10,
-        childAspectRatio: 0.95,
+        childAspectRatio: 0.85,
       ),
       itemBuilder: (context, i) {
         final c = cats[i];
@@ -354,7 +511,7 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(c.icon, style: const TextStyle(fontSize: 26)),
+                Text(c.icon, style: GoogleFonts.notoColorEmoji(fontSize: 24)),
                 const SizedBox(height: 6),
                 Text(
                   c.name,
@@ -382,7 +539,10 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
       children: _category!.subcats.map((s) {
         final selected = _subtype == s.name;
         return GestureDetector(
-          onTap: () => setState(() => _subtype = s.name),
+          onTap: () => setState(() {
+            _subtype = s.name;
+            _subtypeId = s.id;
+          }),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
             decoration: BoxDecoration(
@@ -406,69 +566,57 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
     );
   }
 
-  Widget _locationCard() {
-    final has = _lat != null && _lng != null;
-    return GestureDetector(
-      onTap: () async => await handleMapDiag(context),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: has ? AppColors.successSoft : Colors.white,
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          border: Border.all(
-            color: has ? AppColors.success : AppColors.divider,
+  Widget _locationCard(int idx) {
+    return Stack(
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: () async {
+            await handleMapDiag(context, idx);
+          },
+          child: AbsorbPointer(
+            absorbing: _address[idx].text.isEmpty,
+            child: TextField(
+              controller: _address[idx],
+              maxLines: 2,
+              style: TextStyle(color: Colors.black),
+              decoration: InputDecoration(
+                hintText: 'آدرس محل تحویل',
+                prefixIcon: GestureDetector(
+                  onTap: () async {
+                    await handleMapDiag(context, idx);
+                  },
+                  child: !_locked[idx]
+                      ? Icon(Icons.location_on)
+                      : const Center(
+                          child: SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(),
+                          ),
+                        ),
+                ),
+              ),
+            ),
           ),
         ),
-        child: Row(
-          children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: has ? AppColors.success : AppColors.primarySoft,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(
-                Icons.map_rounded,
-                color: has ? Colors.white : AppColors.primary,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    has ? 'موقعیت انتخاب شد' : 'انتخاب موقعیت روی نقشه',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13.5,
+        idx == 0
+            ? SizedBox.shrink()
+            : Positioned(
+                top: 0,
+                left: 0,
+                child: GestureDetector(
+                  onTap: () => removeAddress(idx),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.red,
                     ),
+                    child: Icon(Icons.remove, color: Colors.white, size: 16),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    has
-                        ? (_locLabel ?? 'موقعیت ثبت شده')
-                        : 'برای تعیین دقیق محل، روی نقشه مشخص کنید',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: AppColors.textMuted,
-                      fontSize: 11.5,
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-            Icon(
-              has
-                  ? Icons.edit_location_alt_rounded
-                  : Icons.chevron_left_rounded,
-              color: has ? AppColors.success : AppColors.textLight,
-            ),
-          ],
-        ),
-      ),
+      ],
     );
   }
 

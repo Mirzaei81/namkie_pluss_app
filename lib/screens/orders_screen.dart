@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:namaki_plus/models/recycle_request.dart';
+import 'package:namaki_plus/screens/chat_screen.dart';
+import 'package:namaki_plus/screens/request_detail_screen.dart';
+import 'package:namaki_plus/services/requests_service.dart';
+import 'package:namaki_plus/services/ticket_service.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
@@ -16,15 +21,77 @@ class OrdersScreen extends StatefulWidget {
 
 class _OrdersScreenState extends State<OrdersScreen> {
   int _tab = 0; // 0 active, 1 completed
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final state = Provider.of<AppState>(context, listen: false);
+    if (state.mine.isEmpty && !state.mineLoaded) {
+      state.loadMineRequests();
+    }
+    if (!mounted) return;
+  }
+
+  void _rmRequest(BuildContext context, RecycleRequest req) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'رد کردن پیشنهاد',
+          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'آیا مطمئنید که سفارش ${req.items.first.categoryName} را حذف کنید',
+              style: TextStyle(fontSize: 14, color: Colors.black),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text(
+              'انصراف',
+              style: TextStyle(color: AppColors.error),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              await RequestsService.instance.remove(req.id);
+              // Ensure state update happens before navigation
+              await Future.microtask(() {
+                if (mounted) {
+                  context.read<AppState>().removeRequest(req.id);
+                }
+              });
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('با موفقیت درخواست حذف شد ✅!'),
+                  backgroundColor: AppColors.success,
+                ),
+              );
+              Navigator.of(context).pop();
+            },
+            child: const Text('ثبت'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final app = context.watch<AppState>();
-    final all = app.myOrders();
-    final active = all
+    final app = Provider.of<AppState>(context);
+    final active = app.mine
         .where((o) => o.status != 'completed' && o.status != 'rejected')
         .toList();
-    final done = all
+    final done = app.mine
         .where((o) => o.status == 'completed' || o.status == 'rejected')
         .toList();
     final list = _tab == 0 ? active : done;
@@ -47,21 +114,30 @@ class _OrdersScreenState extends State<OrdersScreen> {
             ),
           ),
           Expanded(
-            child: list.isEmpty
-                ? EmptyState(
-                    icon: Icons.receipt_long_rounded,
-                    title: _tab == 0 ? 'سفارش جاری ندارید' : 'سابقه‌ای نیست',
-                    subtitle: 'سفارش‌های شما اینجا نمایش داده می‌شوند.',
-                  )
-                : RefreshIndicator(
-                    color: AppColors.primary,
-                    onRefresh: () => app.refresh(),
-                    child: ListView.builder(
+            child: RefreshIndicator(
+              color: AppColors.primary,
+              onRefresh: () => _load(),
+              child: list.isEmpty
+                  ? !app.reqLoaded
+                        ? Center(child: CircularProgressIndicator())
+                        : EmptyState(
+                            icon: Icons.receipt_long_rounded,
+                            title: _tab == 0
+                                ? 'سفارش جاری ندارید'
+                                : 'سابقه‌ای نیست',
+                            subtitle: 'سفارش‌های شما اینجا نمایش داده می‌شوند.',
+                          )
+                  : ListView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                       itemCount: list.length,
-                      itemBuilder: (context, i) => _OrderCard(order: list[i]),
+                      itemBuilder: (context, i) => _OrderCard(
+                        order: list[i],
+                        callback: (RecycleRequest req) {
+                          _rmRequest(context, req);
+                        },
+                      ),
                     ),
-                  ),
+            ),
           ),
         ],
       ),
@@ -98,20 +174,28 @@ class _OrdersScreenState extends State<OrdersScreen> {
 }
 
 class _OrderCard extends StatelessWidget {
-  final Order order;
-  const _OrderCard({required this.order});
+  final RecycleRequest order;
+  final Function callback;
+  const _OrderCard({required this.order, required this.callback});
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
     final isSeller = app.user?.id == order.sellerId;
-    final counter = isSeller ? order.buyerName : order.sellerName;
+    final counter = isSeller ? order.sellerName : order.buyerName;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: AppCard(
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) =>
+                RequestDetailScreen(requestId: order.id, editMode: false),
+          ),
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
             Row(
               children: [
@@ -124,7 +208,9 @@ class _OrderCard extends StatelessWidget {
                   ),
                   child: Center(
                     child: Text(
-                      order.categoryEmoji,
+                      order.items.isEmpty
+                          ? "t"
+                          : order.items.first.categoryIcon,
                       style: const TextStyle(fontSize: 26),
                     ),
                   ),
@@ -135,20 +221,25 @@ class _OrderCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        order.categoryName,
+                        order.items.isEmpty
+                            ? "t"
+                            : order.items.first.categoryName,
                         style: const TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 14.5,
+                          color: Colors.black,
                         ),
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        '${isSeller ? 'خریدار' : 'فروشنده'}: $counter',
-                        style: const TextStyle(
-                          color: AppColors.textMuted,
-                          fontSize: 12,
-                        ),
-                      ),
+                      isSeller && counter == null
+                          ? SizedBox.shrink()
+                          : Text(
+                              '${isSeller ? 'فروشنده' : 'خریدار'}: $counter ',
+                              style: const TextStyle(
+                                color: AppColors.textMuted,
+                                fontSize: 12,
+                              ),
+                            ),
                     ],
                   ),
                 ),
@@ -171,7 +262,7 @@ class _OrderCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    '${formatPrice(order.amount)} ریال',
+                    _getPrice(),
                     style: const TextStyle(
                       fontWeight: FontWeight.w800,
                       color: AppColors.primaryDark,
@@ -179,7 +270,10 @@ class _OrderCard extends StatelessWidget {
                   ),
                   const Spacer(),
                   Text(
-                    '${faNum(order.weight.toString())} ${order.unit == 'kg' ? 'کیلو' : 'عدد'}',
+                    //TODO
+                    order.estimatedWeight == null
+                        ? "تایین نشده"
+                        : '${faNum(order.estimatedWeight.toString())} ${'کیلو'}',
                     style: const TextStyle(
                       color: AppColors.textMuted,
                       fontSize: 12.5,
@@ -191,7 +285,7 @@ class _OrderCard extends StatelessWidget {
             const SizedBox(height: 8),
             _statusHint(isSeller),
             const SizedBox(height: 12),
-            _actions(context, app, isSeller),
+            ..._actions(context, app, order, isSeller),
           ],
         ),
       ),
@@ -243,106 +337,100 @@ class _OrderCard extends StatelessWidget {
     );
   }
 
-  Widget _actions(BuildContext context, AppState app, bool isSeller) {
-    final buttons = <Widget>[];
+  List<Widget> _actions(
+    BuildContext context,
+    AppState app,
+    RecycleRequest req,
+    bool isSeller,
+  ) {
+    final buttons = List<Widget>.empty(growable: true);
 
-    if (order.status == 'pending_seller' && isSeller) {
+    if (order.status == 'pending' && isSeller) {
       buttons.add(
-        Expanded(
-          child: GradientButton(
-            label: 'تأیید درخواست',
-            icon: Icons.check_rounded,
-            height: 46,
-            onPressed: () async {
-              final m = ScaffoldMessenger.of(context);
-              await app.approveOrder(order);
-              m.showSnackBar(
-                const SnackBar(
-                  content: Text('درخواست تأیید شد. به خریدار اطلاع داده شد.'),
-                  backgroundColor: AppColors.success,
-                ),
-              );
-            },
-          ),
+        GradientButton(
+          label: 'تأیید درخواست',
+          icon: Icons.check_rounded,
+          height: 46,
+          onPressed: () async {
+            final m = ScaffoldMessenger.of(context);
+            await RequestsService.instance.accept(order.id);
+            m.showSnackBar(
+              const SnackBar(
+                content: Text('درخواست تأیید شد. به خریدار اطلاع داده شد.'),
+                backgroundColor: AppColors.success,
+              ),
+            );
+          },
         ),
       );
-      buttons.add(const SizedBox(width: 10));
+      buttons.add(const SizedBox(height: 10));
       buttons.add(
-        Expanded(
-          child: OutlinedButton.icon(
-            onPressed: () async {
-              final m = ScaffoldMessenger.of(context);
-              await app.rejectOrder(order);
-              m.showSnackBar(
-                const SnackBar(
-                  content: Text('درخواست رد شد.'),
-                  backgroundColor: AppColors.success,
-                ),
-              );
-            },
-            icon: const Icon(Icons.close_rounded, size: 18),
-            label: const Text('رد'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.error,
-              side: const BorderSide(color: AppColors.error),
-              minimumSize: const Size.fromHeight(46),
-            ),
+        OutlinedButton.icon(
+          onPressed: () async {
+            final m = ScaffoldMessenger.of(context);
+            //TODo Handle Reject
+            // await app.rejectOrder(order);
+            m.showSnackBar(
+              const SnackBar(
+                content: Text('درخواست رد شد.'),
+                backgroundColor: AppColors.success,
+              ),
+            );
+          },
+          icon: const Icon(Icons.close_rounded, size: 18),
+          label: const Text('رد'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppColors.error,
+            side: const BorderSide(color: AppColors.error),
+            minimumSize: const Size.fromHeight(46),
           ),
         ),
       );
     } else if (order.status == 'approved' && !isSeller) {
       buttons.add(
-        Expanded(
-          child: GradientButton(
-            label: 'پرداخت مبلغ',
-            icon: Icons.credit_card_rounded,
-            height: 46,
-            gradient: AppColors.accentGradient,
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => PaymentScreen(orderId: order.id),
-              ),
-            ),
+        GradientButton(
+          label: 'پرداخت مبلغ',
+          icon: Icons.credit_card_rounded,
+          height: 46,
+          gradient: AppColors.accentGradient,
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => PaymentScreen(orderId: order.id)),
           ),
         ),
       );
     } else if (order.status == 'paid' && isSeller) {
       buttons.add(
-        Expanded(
-          child: GradientButton(
-            label: 'کالا را تحویل دادم',
-            icon: Icons.local_shipping_rounded,
-            height: 46,
-            onPressed: () async {
-              final m = ScaffoldMessenger.of(context);
-              await app.markDelivered(order);
-              m.showSnackBar(
-                const SnackBar(
-                  content: Text('تحویل ثبت شد. منتظر تأیید خریدار.'),
-                  backgroundColor: AppColors.success,
-                ),
-              );
-            },
-          ),
+        GradientButton(
+          label: 'کالا را تحویل دادم',
+          icon: Icons.local_shipping_rounded,
+          height: 46,
+          onPressed: () async {
+            final m = ScaffoldMessenger.of(context);
+            await RequestsService.instance.delivered(order.id);
+            m.showSnackBar(
+              const SnackBar(
+                content: Text('تحویل ثبت شد. منتظر تأیید خریدار.'),
+                backgroundColor: AppColors.success,
+              ),
+            );
+          },
         ),
       );
     } else if (order.status == 'delivered' && !isSeller) {
       buttons.add(
-        Expanded(
-          child: GradientButton(
-            label: 'بله، دریافت کردم',
-            icon: Icons.check_circle_rounded,
-            height: 46,
-            onPressed: () async {
-              await app.confirmReceipt(order);
-              if (!context.mounted) return;
-              _snack(context, 'سفارش تکمیل شد. مبلغ به فروشنده پرداخت شد.');
-              _askRating(context, app);
-            },
-          ),
+        GradientButton(
+          label: 'بله، دریافت کردم',
+          icon: Icons.check_circle_rounded,
+          height: 46,
+          onPressed: () async {
+            await RequestsService.instance.complete(order.id);
+            if (!context.mounted) return;
+            _snack(context, 'سفارش تکمیل شد. مبلغ به فروشنده پرداخت شد.');
+            _askRating(context, app);
+          },
         ),
       );
-      buttons.add(const SizedBox(width: 10));
+      buttons.add(const SizedBox(height: 10));
       buttons.add(
         Expanded(
           child: OutlinedButton.icon(
@@ -361,43 +449,105 @@ class _OrderCard extends StatelessWidget {
       final rated = isSeller ? order.sellerRated : order.buyerRated;
       if (!rated) {
         buttons.add(
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed: () => _askRating(context, app),
-              icon: const Icon(Icons.star_rounded, size: 18),
-              label: Text('امتیاز به ${isSeller ? 'خریدار' : 'فروشنده'}'),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(46),
-              ),
+          OutlinedButton.icon(
+            onPressed: () => _askRating(context, app),
+            icon: const Icon(Icons.star_rounded, size: 18),
+            label: Text('امتیاز به ${isSeller ? 'خریدار' : 'فروشنده'}'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(46),
             ),
           ),
         );
       } else {
         buttons.add(
-          Expanded(
-            child: Container(
-              height: 46,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AppColors.successSoft,
-                borderRadius: BorderRadius.circular(AppRadius.md),
-              ),
-              child: const Text(
-                'امتیاز ثبت شد ✓',
-                style: TextStyle(
-                  color: AppColors.success,
-                  fontWeight: FontWeight.w700,
-                ),
+          Container(
+            height: 46,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppColors.successSoft,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+            ),
+            child: const Text(
+              'امتیاز ثبت شد ✓',
+              style: TextStyle(
+                color: AppColors.success,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ),
         );
       }
     } else {
-      return const SizedBox.shrink();
+      if (isSeller) {
+        buttons.add(
+          OutlinedButton.icon(
+            onPressed: () async {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      RequestDetailScreen(requestId: order.id, editMode: true),
+                ),
+              );
+            },
+            icon: const Icon(Icons.edit, size: 18),
+            label: Text('ویرایش  سفارش'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(46),
+            ),
+          ),
+        );
+        buttons.add(const SizedBox(height: 10));
+        buttons.add(
+          OutlinedButton.icon(
+            onPressed: () async {
+              callback(req);
+            },
+            icon: const Icon(Icons.delete, size: 18, color: AppColors.error),
+            label: Text('حذف سفارش', style: TextStyle(color: AppColors.error)),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(46),
+              overlayColor: AppColors.error,
+              textStyle: TextStyle(color: AppColors.error),
+              side: const BorderSide(
+                width: 2.0,
+                color: AppColors.error, // Your desired border color
+              ),
+            ),
+          ),
+        );
+      } else {
+        // buttons.add(
+        //   OutlinedButton.icon(
+        //     onPressed: () async {
+        //       Navigator.of(context).push(
+        //         MaterialPageRoute(
+        //           builder: (_) => ChatScreen(offer: order.offers.first),
+        //         ),
+        //       );
+        //     },
+        //     icon: const Icon(
+        //       Icons.chat_bubble,
+        //       size: 18,
+        //       color: AppColors.primary,
+        //     ),
+        //     label: Text(
+        //       'گفت و گو با فروشنده',
+        //       style: TextStyle(color: AppColors.primary),
+        //     ),
+        //     style: OutlinedButton.styleFrom(
+        //       minimumSize: const Size.fromHeight(46),
+        //       overlayColor: AppColors.primary,
+        //       textStyle: TextStyle(color: AppColors.primary),
+        //       side: const BorderSide(
+        //         width: 2.0,
+        //         color: AppColors.primary, // Your desired border color
+        //       ),
+        //     ),
+        //   ),
+        // );
+      }
     }
-
-    return Row(children: buttons);
+    return buttons;
   }
 
   void _reportProblem(BuildContext context, AppState app) {
@@ -436,7 +586,10 @@ class _OrderCard extends StatelessWidget {
             onPressed: () async {
               if (ctrl.text.trim().length < 5) return;
               Navigator.pop(ctx);
-              await app.reportProblem(order, ctrl.text.trim());
+              await TicketService.instance.createTicket(
+                title: 'گزارش کاربر از کالا: ${order.id}',
+                description: ctrl.text.trim(),
+              );
               if (!context.mounted) return;
               _snack(
                 context,
@@ -500,7 +653,11 @@ class _OrderCard extends StatelessWidget {
             ElevatedButton(
               onPressed: () async {
                 Navigator.pop(ctx);
-                await app.rate(order, stars, comment.text.trim());
+                await RequestsService.instance.rate(
+                  order.id,
+                  stars: stars,
+                  comment: comment.text.trim(),
+                );
                 if (!context.mounted) return;
                 _snack(context, 'امتیاز شما ثبت شد. سپاسگزاریم!');
               },
@@ -557,11 +714,29 @@ class _OrderCard extends StatelessWidget {
         color = AppColors.error;
         bg = AppColors.errorSoft;
         break;
+      case 'open':
+        label = 'باز';
+        color = AppColors.primaryDarker;
+        bg = AppColors.primarySoft;
+        break;
       default:
         label = status;
         color = AppColors.textMuted;
         bg = AppColors.bgAlt;
     }
     return StatusPill(label: label, color: color, bg: bg);
+  }
+
+  String _getPrice() {
+    var offerValue = order.offers
+        .map<num>((o) => o.price)
+        .toList()
+        .fold(0 as num, (a, b) => a > b ? a : b);
+
+    var price = (order.estimatedPrice) ?? offerValue;
+    if (price == 0) {
+      return offerValue == 0 ? 'تایین نشده' : '${formatPrice(offerValue)} ریال';
+    }
+    return '${formatPrice(price)} ریال';
   }
 }

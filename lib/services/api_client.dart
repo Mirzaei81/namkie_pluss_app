@@ -7,7 +7,7 @@
 // ============================================================
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform, SocketException;
+import 'dart:io' show Platform, SocketException, File;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -98,7 +98,36 @@ class ApiClient {
     dynamic body,
     Map<String, dynamic>? query,
     bool retry = true,
-  }) => _request('POST', path, body: body, query: query, retry: retry);
+    Map<String, String>? header,
+    Function? onSendProgress,
+    String? url,
+  }) => _request(
+    'POST',
+    path,
+    body: body,
+    query: query,
+    retry: retry,
+    header: header,
+    customUrl: url,
+  );
+  Future<Map<String, dynamic>> upload(
+    String path, {
+    dynamic body,
+    required Map<String, dynamic> query,
+    bool retry = true,
+    Map<String, String>? header,
+    Function? onSendProgress,
+    String? url,
+  }) => _request(
+    'UPLOAD',
+    path,
+    body: body,
+    query: query,
+    retry: retry,
+    header: header,
+    customUrl: url,
+    onProgress: onSendProgress,
+  );
 
   Future<Map<String, dynamic>> put(String path, {dynamic body}) =>
       _request('PUT', path, body: body);
@@ -117,6 +146,7 @@ class ApiClient {
     String? customUrl,
     int attempt = 0,
     bool retry = true, // shouldn't retry on post req
+    Function? onProgress,
   }) async {
     if (!_initialized) await init();
     final url = _uri(path, query, customUrl);
@@ -135,6 +165,35 @@ class ApiClient {
           res = await client
               .delete(url, headers: headers)
               .timeout(ApiConfig.timeout);
+        } else if (method == "UPLOAD") {
+          final totalChunks = query!["totalChunks"] as int;
+
+          // Upload each chunk
+          for (int i = 0; i < totalChunks; i++) {
+            final request = http.MultipartRequest('POST', url);
+
+            // Add chunk metadata
+            request.fields['fileName'] = query["fileName"] as String;
+            request.fields['chunkIndex'] = i.toString();
+            request.fields['totalChunks'] = query["totalChunks"].toString();
+            request.fields['fileHash'] = query["fileHash"] as String;
+            request.fields['chunkSize'] = query["chunkSize"].toString();
+            request.fields['fileSize'] = query["fileSize"].toString();
+            request.headers.addAll(headers); // Add chunk as multipart file
+            final multipartFile = http.MultipartFile.fromBytes(
+              'chunk',
+              body,
+              filename: '${query["fileName"]}.part${query["chunkIndex"]}',
+            );
+            request.files.add(multipartFile);
+            final response = await request.send();
+            if (response.statusCode != 200 && response.statusCode != 201) {
+              throw Exception(
+                'Chunk $i failed with status: ${response.statusCode}',
+              );
+            }
+            onProgress?.call(query['chunkSize'] * i / query["totalChunks"]);
+          }
         } else {
           final encoded = body == null
               ? null

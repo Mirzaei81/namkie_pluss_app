@@ -1,12 +1,16 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_map_cache/flutter_map_cache.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http_cache_hive_store/http_cache_hive_store.dart';
+import 'package:namaki_plus/config/api_config.dart';
 import 'package:namaki_plus/services/api_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:namaki_plus/services/local_store.dart';
+import 'package:namaki_plus/state/app_state.dart';
 import 'package:namaki_plus/theme/app_theme.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -129,17 +133,59 @@ class MapService {
   String APIKEY =
       "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2In0.eyJhdWQiOiI0MDc1NyIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2IiwiaWF0IjoxNzgxNTUxOTk2LCJuYmYiOjE3ODE1NTE5OTYsImV4cCI6MTc4Mzc5ODM5Niwic3ViIjoiIiwic2NvcGVzIjpbImJhc2ljIl19.CXA2EzjYbY90Maqxawn1yoWi9lw4--Hm3ifoVM1c8MvfFdC7HHzYBCy25r_5apQjdDErePp7PLybWcPRTQcgMSXPsv_oxjSMdBOccX0ukriS9AyUA908fxOgZlSWX1QPbrsBQxm8HFfRjECNQECTj124bhB3sdpOufhfdMUbN2unrb7t1-Rkivrte3EKTbs4QCR-T5TYzE7klNdkYV4N9OTkihhMnL_mtHFBryAh8ldfbDYKskYLaHnERKI3U7cIt45RjLKaX1S_1X70bPd4vtGTLbCks4qgn-fLzHt-p3qIQrAqgsfcrx4oJGmFqrgGBKW-4ngLraMdytidaPZWKQ";
   MapService._();
+  final LocalStore store = LocalStore();
   static final MapService instance = MapService._();
 
-  /// Request OTP for given phone (Iranian format: 09xxxxxxxxx)
+  Future<bool> reachedLimit() async {
+    if (store.mapCalls < ApiConfig.maxMapCalls) {
+      return false;
+    }
+
+    while (DateTime.now().difference(store.earliestMapCall) >
+        ApiConfig.mapCallDuration) {
+      store.rmMapCall();
+      return false;
+    }
+    return true;
+  }
+
   Future<MapRequestResult> requestAddress(LatLng loc) async {
+    if (await reachedLimit()) {
+      throw ApiException(
+        402,
+        "402",
+        "به محدودیت درخواست مپ رسیده اید لطفا بعد از ${ApiConfig.mapCallDuration.inDays} امتحان کنید!",
+      );
+    }
     final res = await ApiClient.instance.get(
-      "reverse",
+      "/reverse",
       query: {'lat': loc.latitude, 'lon': loc.longitude},
       header: {'x-api-key': APIKEY},
       url: "https://map.ir/",
     );
+    store.addMapCall();
     return MapRequestResult.fromJson(res);
+  }
+
+  Future<LatLng> requestLatLng(String address) async {
+    if (await reachedLimit()) {
+      throw ApiException(
+        402,
+        "402",
+        "به محدودیت درخواست مپ رسیده اید لطفا بعد از ${ApiConfig.mapCallDuration.inDays} امتحان کنید!",
+      );
+    }
+    final res = await ApiClient.instance.post(
+      "/search/v2",
+      header: {'x-api-key': APIKEY},
+      url: "https://map.ir/",
+    );
+    store.addMapCall();
+    if (res["value"].length == 0) {
+      return LatLng(35.6997, 51.3372);
+    }
+    var geom = res["value"][0]["geom"];
+    return LatLng(geom[0], geom[1]);
   }
 
   Future<String> getCachePath() async {
@@ -148,6 +194,9 @@ class MapService {
   }
 
   Future<(LatLng, bool)> getCurrentLocation() async {
+    if (kDebugMode) {
+      return (LatLng(35.6997, 51.3372), true);
+    }
     bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
       throw Exception('Location services are disabled.');
@@ -189,53 +238,81 @@ class MapService {
     required void Function(BuildContext context, LatLng? loc) callback,
   }) async {
     var path = await getCachePath();
+    final LatLng southWest = LatLng(
+      (loc?.latitude ?? 35) + 0.09,
+      (loc?.longitude ?? 35) + 0.09,
+    );
+    final LatLng northEast = LatLng(
+      (loc?.latitude ?? 35) - 0.09,
+      (loc?.longitude ?? 35) - 0.09,
+    );
+    final LatLngBounds bounds = LatLngBounds(southWest, northEast);
+    LatLng? targetLocation = loc;
+    List<Marker> markers = loc != null
+        ? [
+            Marker(
+              point: loc,
+              width: 40,
+              height: 40,
+              child: Icon(Icons.location_on, color: Colors.red),
+            ),
+          ]
+        : [];
+
     if (!context.mounted) return;
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (context) {
-        return Dialog(
-          insetPadding: EdgeInsets.zero,
-          child: Stack(
-            children: [
-              FlutterMap(
-                options: MapOptions(
-                  initialCenter: loc ?? LatLng(35.0, 55.0),
-                  initialZoom: 14.0,
-                  onTap: (tapPosition, point) => callback(context, point),
-                ),
+        return StatefulBuilder(
+          builder: (context, setStateB) {
+            return Dialog(
+              insetPadding: EdgeInsets.zero,
+              child: Stack(
                 children: [
-                  TileLayer(
-                    urlTemplate:
-                        "https://map.ir/shiveh/xyz/1.0.0/Shiveh:Shiveh@EPSG:3857@png/{z}/{x}/{y}.png"
-                        "?x-api-key=eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2In0.eyJhdWQiOiI0MDc1NyIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2IiwiaWF0IjoxNzgxNTUxOTk2LCJuYmYiOjE3ODE1NTE5OTYsImV4cCI6MTc4Mzc5ODM5Niwic3ViIjoiIiwic2NvcGVzIjpbImJhc2ljIl19.CXA2EzjYbY90Maqxawn1yoWi9lw4--Hm3ifoVM1c8MvfFdC7HHzYBCy25r_5apQjdDErePp7PLybWcPRTQcgMSXPsv_oxjSMdBOccX0ukriS9AyUA908fxOgZlSWX1QPbrsBQxm8HFfRjECNQECTj124bhB3sdpOufhfdMUbN2unrb7t1-Rkivrte3EKTbs4QCR-T5TYzE7klNdkYV4N9OTkihhMnL_mtHFBryAh8ldfbDYKskYLaHnERKI3U7cIt45RjLKaX1S_1X70bPd4vtGTLbCks4qgn-fLzHt-p3qIQrAqgsfcrx4oJGmFqrgGBKW-4ngLraMdytidaPZWKQ",
-                    tileProvider: CachedTileProvider(
-                      // maxStale keeps the tile cached for the given Duration and
-                      // tries to revalidate the next time it gets requested
-                      maxStale: const Duration(days: 30),
-                      store: HiveCacheStore(
-                        path,
-                        hiveBoxName: 'HiveCacheStore',
+                  FlutterMap(
+                    options: MapOptions(
+                      initialCenter: loc ?? LatLng(35.0, 55.0),
+                      initialZoom: 14.0,
+                      cameraConstraint: CameraConstraint.contain(
+                        bounds: bounds,
                       ),
-                    ),
-                  ),
-                  MarkerLayer(
-                    markers: loc != null
-                        ? [
+                      onTap: (tapPosition, point) {
+                        print(
+                          "target location was set $targetLocation at point $point",
+                        );
+                        setStateB(() {
+                          targetLocation = point;
+                          markers = [
                             Marker(
-                              point: loc,
+                              point: point,
                               width: 40,
                               height: 40,
                               child: Icon(Icons.location_on, color: Colors.red),
                             ),
-                          ]
-                        : [],
+                          ];
+                        });
+                      },
+                    ),
+                    children: [
+                      TileLayer(
+                        urlTemplate:
+                            "https://map.ir/shiveh/xyz/1.0.0/Shiveh:Shiveh@EPSG:3857@png/{z}/{x}/{y}.png"
+                            "?x-api-key=eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2In0.eyJhdWQiOiI0MDc1NyIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2IiwiaWF0IjoxNzgxNTUxOTk2LCJuYmYiOjE3ODE1NTE5OTYsImV4cCI6MTc4Mzc5ODM5Niwic3ViIjoiIiwic2NvcGVzIjpbImJhc2ljIl19.CXA2EzjYbY90Maqxawn1yoWi9lw4--Hm3ifoVM1c8MvfFdC7HHzYBCy25r_5apQjdDErePp7PLybWcPRTQcgMSXPsv_oxjSMdBOccX0ukriS9AyUA908fxOgZlSWX1QPbrsBQxm8HFfRjECNQECTj124bhB3sdpOufhfdMUbN2unrb7t1-Rkivrte3EKTbs4QCR-T5TYzE7klNdkYV4N9OTkihhMnL_mtHFBryAh8ldfbDYKskYLaHnERKI3U7cIt45RjLKaX1S_1X70bPd4vtGTLbCks4qgn-fLzHt-p3qIQrAqgsfcrx4oJGmFqrgGBKW-4ngLraMdytidaPZWKQ",
+                        tileProvider: CachedTileProvider(
+                          // maxStale keeps the tile cached for the given Duration and
+                          // tries to revalidate the next time it gets requested
+                          maxStale: const Duration(days: 30),
+                          store: HiveCacheStore(
+                            path,
+                            hiveBoxName: 'HiveCacheStore',
+                          ),
+                        ),
+                      ),
+                      MarkerLayer(markers: markers),
+                    ],
                   ),
-                ],
-              ),
 
-              Stack(
-                children: [
                   Positioned(
                     top: 40,
                     right: 0,
@@ -250,7 +327,7 @@ class MapService {
                           border: Border.all(color: AppColors.divider),
                         ),
                         child: Text(
-                          "آدرس  خود را انتخاب کتید",
+                          "آدرس  خود را انتخاب کنید",
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 18,
@@ -261,19 +338,46 @@ class MapService {
                       ),
                     ),
                   ),
+                  Positioned(
+                    bottom: 40,
+                    right: MediaQuery.of(context).size.width / 2 - 64,
+                    child: TextButton(
+                      style: ButtonStyle(
+                        padding: WidgetStatePropertyAll(
+                          EdgeInsets.symmetric(horizontal: 32),
+                        ),
+                        backgroundColor: WidgetStateColor.resolveWith(
+                          (_) => Colors.green,
+                        ),
+                      ),
+                      onPressed: () {
+                        callback(context, targetLocation!);
+                      },
+                      child: Text(
+                        "تایید!",
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ),
+                  // optional close button
+                  Positioned(
+                    top: 40,
+                    right: 20,
+                    child: IconButton(
+                      icon: Icon(Icons.close, color: Colors.black, size: 30),
+                      onPressed: () {
+                        print(
+                          targetLocation?.toJson() ?? "target location is null",
+                        );
+                        callback(context, targetLocation);
+                        Navigator.of(context).pop();
+                      },
+                    ),
+                  ),
                 ],
               ),
-              // optional close button
-              Positioned(
-                top: 40,
-                right: 20,
-                child: IconButton(
-                  icon: Icon(Icons.close, color: Colors.black, size: 30),
-                  onPressed: () => callback(context, null),
-                ),
-              ),
-            ],
-          ),
+            );
+          },
         );
       },
     );

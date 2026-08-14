@@ -4,6 +4,8 @@
 // tickets, withdrawals, ratings, notifications + admin control.
 // ============================================================
 import 'dart:convert';
+import 'package:namaki_plus/models/ticket.dart';
+import 'package:namaki_plus/services/ticket_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/category.dart' as c;
 import '../models/models.dart';
@@ -13,7 +15,7 @@ class LocalStore {
   static final LocalStore instance = LocalStore._internal();
   factory LocalStore() => instance;
 
-  late SharedPreferences _prefs;
+  SharedPreferences? _prefs;
 
   // in-memory cache
   List<AppUser> users = [];
@@ -37,6 +39,7 @@ class LocalStore {
   static const _kWalletTx = 'np_wallettx';
   static const _kRatings = 'np_ratings';
   static const _kCategories = 'np_categories';
+  static const _kMapCall = 'np_map_calls';
   static const _kCurrentUser = 'np_current_user';
   static const _kSeeded = 'np_seeded_v3';
 
@@ -47,11 +50,7 @@ class LocalStore {
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     _loadAll();
-    if (_prefs.getBool(_kSeeded) != true) {
-      await _seed();
-      await _prefs.setBool(_kSeeded, true);
-    }
-    currentUserId = _prefs.getString(_kCurrentUser);
+    currentUserId = _prefs!.getString(_kCurrentUser);
   }
 
   void _loadAll() {
@@ -70,7 +69,7 @@ class LocalStore {
   }
 
   List<T> _read<T>(String key, T Function(Map<String, dynamic>) f) {
-    final raw = _prefs.getString(key);
+    final raw = _prefs!.getString(key);
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = jsonDecode(raw) as List;
@@ -81,10 +80,14 @@ class LocalStore {
   }
 
   Future<void> _save(String key, List items) async {
-    await _prefs.setString(
+    await _prefs!.setString(
       key,
       jsonEncode(items.map((e) => e.toJson()).toList()),
     );
+  }
+
+  Future<void> saveCategories(List items) async {
+    await _save(_kCategories, items);
   }
 
   Future<void> _persist() async {
@@ -96,6 +99,7 @@ class LocalStore {
     await _save(_kWithdrawals, withdrawals);
     await _save(_kWalletTx, walletTxs);
     await _save(_kRatings, ratings);
+    await _prefs!.setBool(_kSeeded, true);
   }
 
   String _id() =>
@@ -112,6 +116,31 @@ class LocalStore {
     }
   }
 
+  DateTime get earliestMapCall {
+    return DateTime.fromMillisecondsSinceEpoch(
+      int.tryParse((_prefs!.getString(_kMapCall) ?? "").split(",").last) ?? 0,
+    );
+  }
+
+  int get mapCalls {
+    return (_prefs!.getString(_kMapCall) ?? "").split(',').length;
+  }
+
+  void rmMapCall() {
+    if (mapCalls == 0) return;
+    var dateTimes = (_prefs!.getString(_kMapCall) ?? "").split(',');
+    var remaining = dateTimes.sublist(0, dateTimes.length - 1).join(",");
+    _prefs!.setString(_kMapCall, remaining);
+  }
+
+  void addMapCall() {
+    var dateTimes = _prefs!.getString(_kMapCall) ?? "";
+    _prefs!.setString(
+      _kMapCall,
+      "${DateTime.now().millisecondsSinceEpoch},$dateTimes",
+    );
+  }
+
   AppUser? findByPhone(String phone) {
     try {
       return users.firstWhere((u) => u.phone == phone);
@@ -121,31 +150,33 @@ class LocalStore {
   }
 
   Future<AppUser> loginOrRegister({
+    required String id,
     required String phone,
     required String name,
     required String role,
   }) async {
     var u = findByPhone(phone);
     if (u == null) {
-      u = AppUser(id: _id(), phone: phone, name: name, role: role);
+      u = AppUser(id: id, phone: phone, name: name, role: role);
       users.add(u);
     } else {
+      u.id = id;
       u.name = name;
       u.role = role;
     }
     currentUserId = u.id;
-    await _prefs.setString(_kCurrentUser, u.id);
+    await _prefs?.setString(_kCurrentUser, u.id);
     await _persist();
     return u;
   }
 
   Future<void> logout() async {
     currentUserId = null;
-    await _prefs.remove(_kCurrentUser);
+    await _prefs!.remove(_kCurrentUser);
   }
 
   Future<void> updateUser(AppUser u) async {
-    final idx = users.indexWhere((e) => e.id == u.id);
+    final idx = users!.indexWhere((e) => e.id == u.id);
     if (idx >= 0) users[idx] = u;
     await _persist();
   }
@@ -352,16 +383,12 @@ class LocalStore {
   }
 
   // Buyer reports problem -> opens dispute ticket
-  Future<Ticket> reportProblem(Order o, String reason, AppUser buyer) async {
+  void reportProblem(Order o, String reason, AppUser buyer) async {
     o.status = 'disputed';
     await _persist();
-    final t = await createTicket(
-      user: buyer,
-      subject: 'مشکل در سفارش ${o.categoryName}',
-      category: 'order',
-      firstMessage: reason,
-      orderId: o.id,
-      priority: 'high',
+    await TicketService.instance.createTicket(
+      title: 'مشکل در سفارش ${o.categoryName}(${o.id})',
+      description: reason,
     );
     await addNotification(
       o.sellerId,
@@ -369,7 +396,6 @@ class LocalStore {
       'خریدار برای سفارش «${o.categoryName}» مشکلی گزارش کرد. کارشناسان بررسی می‌کنند.',
       type: 'warning',
     );
-    return t;
   }
 
   // Auto-confirm orders delivered > 24h ago
@@ -467,53 +493,6 @@ class LocalStore {
       if (n.userId == userId) n.read = true;
     }
     await _save(_kNotifs, notifications);
-  }
-
-  // -------- Tickets --------
-  Future<Ticket> createTicket({
-    required AppUser user,
-    required String subject,
-    required String category,
-    required String firstMessage,
-    String? orderId,
-    String priority = 'normal',
-  }) async {
-    final t = Ticket(
-      id: _id(),
-      userId: user.id,
-      userName: user.name,
-      subject: subject,
-      category: category,
-      priority: priority,
-      orderId: orderId,
-      messages: [TicketMessage(sender: 'user', text: firstMessage)],
-    );
-    tickets.insert(0, t);
-    await _persist();
-    return t;
-  }
-
-  Future<void> replyTicket(Ticket t, String sender, String text) async {
-    t.messages.add(TicketMessage(sender: sender, text: text));
-    t.updatedAt = DateTime.now().toIso8601String();
-    if (sender == 'support') {
-      t.status = 'answered';
-      await addNotification(
-        t.userId,
-        'پاسخ پشتیبانی 💬',
-        'به تیکت «${t.subject}» پاسخ داده شد.',
-        type: 'info',
-      );
-    } else {
-      t.status = 'open';
-    }
-    await _persist();
-  }
-
-  Future<void> closeTicket(Ticket t) async {
-    t.status = 'closed';
-    t.updatedAt = DateTime.now().toIso8601String();
-    await _persist();
   }
 
   List<Ticket> ticketsForUser(String userId) =>
@@ -621,7 +600,8 @@ class LocalStore {
   }
 
   // -------- Seed demo data --------
-  Future<void> _seed() async {
+  Future<void> seed() async {
+    if (_prefs!.getBool(_kSeeded) ?? false) return;
     final seller = AppUser(
       id: 's_demo_1',
       phone: '09120000001',
@@ -729,30 +709,6 @@ class LocalStore {
       ),
     ];
     requests.addAll(sampleReqs);
-
-    // a few demo tickets
-    tickets.add(
-      Ticket(
-        id: 't_demo_1',
-        userId: 'b_demo_1',
-        userName: 'علی محمدی',
-        subject: 'سوال درباره پرداخت',
-        category: 'payment',
-        status: 'answered',
-        messages: [
-          TicketMessage(
-            sender: 'user',
-            text: 'سلام، پرداخت من چند دقیقه طول می‌کشد ثبت شود؟',
-          ),
-          TicketMessage(
-            sender: 'support',
-            text:
-                'سلام، پرداخت‌ها بلافاصله ثبت می‌شوند. در صورت تأخیر با ما در تماس باشید.',
-          ),
-        ],
-      ),
-    );
-
     await _persist();
   }
 

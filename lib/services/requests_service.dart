@@ -1,18 +1,28 @@
 // ============================================================
 // RequestsService — recycling requests CRUD
 // ============================================================
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui';
+
+import 'package:md5_file_checksum/md5_file_checksum.dart';
+import 'package:namaki_plus/state/app_state.dart';
+
 import '../config/api_config.dart';
 import '../models/recycle_request.dart';
 import 'api_client.dart';
+import 'package:path/path.dart' as path;
 
 class RequestsService {
   RequestsService._();
   static final RequestsService instance = RequestsService._();
+  final chunkSize = 1024 * 1024;
 
   Future<List<RecycleRequest>> list({
     String? status,
     int page = 1,
     int pageSize = 20,
+    bool all = false,
   }) async {
     final res = await ApiClient.instance.get(
       ApiConfig.requestsList,
@@ -20,12 +30,30 @@ class RequestsService {
         if (status != null) 'status': status,
         'page': page,
         'pageSize': pageSize,
+        'all': all,
       },
     );
     final items = (res['items'] as List?) ?? const [];
+    final offers = (res['offers'] as List?) ?? const [];
+    final requests = (res['requests'] as List?) ?? const [];
     Map<String, RecycleRequest> map_res = {};
+    for (var req in requests) {
+      if (map_res.containsKey(req["id"])) {
+        var r = map_res[req["id"]];
+        r!.address.add(req["address"]);
+        r.latitude.add((req["latitude"] as num).toDouble());
+        r.longitude.add((req["longitude"] as num).toDouble());
+      } else {
+        map_res[req["id"]] = RecycleRequest.fromJson(req);
+      }
+    }
     for (var e in items) {
-      map_res[e["id"]] = RecycleRequest.fromJson(e as Map<String, dynamic>);
+      map_res[e["recycle_id"]]?.items.add(
+        RecycleRequestItem.fromJson(e as Map<String, dynamic>),
+      );
+    }
+    for (var offer in offers) {
+      map_res[offer["request_id"]]!.offers.add(RequestOffer.fromJson(offer));
     }
     return map_res.values.toList();
   }
@@ -39,20 +67,29 @@ class RequestsService {
       ApiConfig.requestsAll,
       query: {'status': status ?? "open", 'page': page, 'pageSize': pageSize},
     );
+    final requests = (res['requests'] as List?) ?? const [];
     final items = (res['items'] as List?) ?? const [];
-    Map<String, RecycleRequest> map_res = {};
-    for (var e in items) {
-      if (map_res.containsKey(e["id"])) {
-        RecycleRequest request = map_res[e["id"]]!;
-        request.items.add(RecycleRequestItem.fromJson(e));
-        if (request.buyerId?.isNotEmpty ?? false) {
-          request.offers.add(RequestOffer.fromJson(e));
-        }
+    final offers = (res['offers'] as List?) ?? const [];
+    Map<String, RecycleRequest> map_req = {};
+    for (var e in requests) {
+      if (map_req.containsKey(e["id"])) {
+        RecycleRequest request = map_req[e["id"]]!;
+        request.latitude.add(e["latitude"]);
+        request.longitude.add(e["longitude"]);
+        request.address.add(e["address"]);
       } else {
-        map_res[e["id"]] = RecycleRequest.fromJson(e as Map<String, dynamic>);
+        map_req[e["id"]] = RecycleRequest.fromJson(e as Map<String, dynamic>);
       }
     }
-    return map_res.values.toList();
+    for (var item in items) {
+      var request = map_req[item["recycle_id"]];
+      request?.items.add(RecycleRequestItem.fromJson(item));
+    }
+    for (var offer in offers) {
+      var request = map_req[offer["request_id"]];
+      request?.offers.add(RequestOffer.fromJson(offer));
+    }
+    return map_req.values.toList();
   }
 
   /// Buyer marks "on the way" / starts the pickup.
@@ -71,15 +108,45 @@ class RequestsService {
   Future<RequestOffer> makeOffer(
     String requestId, {
     required num price,
+    required num weight,
     String? message,
   }) async {
     final res = await ApiClient.instance.post(
       '${ApiConfig.requestDetail}$requestId/offer',
-      body: {'price': price, if (message != null) 'message': message},
+      body: {
+        'price': price,
+        "weight": weight,
+        if (message != null) 'message': message,
+      },
     );
     return RequestOffer.fromJson(
       Map<String, dynamic>.from(res['offer'] as Map),
     );
+  }
+
+  Future<String> upload(File file, Function callback) async {
+    final bytes = await file.readAsBytes();
+    final fileName = path.basename(file.path);
+    final fileSize = await file.length();
+
+    // Calculate chunks based on chunk size
+    final _totalChunks = (fileSize / chunkSize).ceil();
+    final hashmd5 = await Md5FileChecksum.getFileChecksum(filePath: file.path);
+
+    final res = await ApiClient.instance.upload(
+      ApiConfig.uploadImage,
+      query: {
+        'fileName': fileName,
+        'totalChunks': _totalChunks,
+        'fileHash': hashmd5,
+        'chunkSize': chunkSize,
+        'fileSize': fileSize,
+      },
+      onSendProgress: callback,
+      body: bytes,
+    );
+
+    return res["url"] as String;
   }
 
   Future<void> acceptOffer(String requestId, String offerId) async {
@@ -88,7 +155,14 @@ class RequestsService {
     );
   }
 
-  Future<RecycleRequest> create({
+  Future<void> rejectOffer(String requestId, String offerId) async {
+    await ApiClient.instance.post(
+      '${ApiConfig.requestDetail}$requestId/reject-offer/$offerId',
+    );
+  }
+
+  Future<RecycleRequest?> create(
+    RecycleRequest req, {
     required List<Map<String, dynamic>> items,
     double? latitude,
     double? longitude,
@@ -101,38 +175,61 @@ class RequestsService {
       ApiConfig.requestsCreate,
       body: {
         'items': items,
-        if (latitude != null) 'latitude': latitude,
-        if (longitude != null) 'longitude': longitude,
-        if (address != null) 'address': address,
-        if (note != null) 'note': note,
-        if (scheduledAt != null) 'scheduled_at': scheduledAt,
-        if (photos != null) 'photos': photos,
+        'latitude': req.latitude.toList(),
+        'longitude': req.longitude.toList(),
+        'address': req.address.toList(),
+        'note': req.note,
+        'scheduled_at': req.scheduledAt,
+        'photos': req.photos,
       },
     );
-    return RecycleRequest.fromJson(res['request'] as Map<String, dynamic>);
+    return get(res["id"]);
   }
 
-  Future<RecycleRequest> get(String id) async {
+  Future<RecycleRequest?> update(RecycleRequest req) async {
+    await ApiClient.instance.put(
+      '${ApiConfig.requestsUpadre}/${req.id}',
+      body: {
+        'items': req.items.toList(),
+        'latitude': req.latitude.toList(),
+        'longitude': req.longitude.toList(),
+        'estimated_weight': req.estimatedWeight,
+        'address': req.address.toList(),
+        'note': req.note,
+        'scheduled_at': req.scheduledAt,
+        'photos': req.photos,
+      },
+    );
+    return get(req.id);
+  }
+
+  Future<RecycleRequest?> get(String id) async {
     final res = await ApiClient.instance.get(ApiConfig.requestDetail + id);
     Map<String, RecycleRequest> map_res = {};
     for (var e in res['request']) {
-      if (map_res.containsKey(e["recycle_id"])) {
-        throw Exception("duplicate request id somthing wrong with db");
+      if (map_res.containsKey(e["id"])) {
+        map_res[e["id"]]!.address.add(e["address"]);
+        map_res[e["id"]]!.latitude.add(e["latitude"]);
+        map_res[e["id"]]!.longitude.add(e["longitude"]);
       } else {
         map_res[e["id"]] = RecycleRequest.fromJson(e as Map<String, dynamic>);
       }
     }
-    if (res["items"]?.toString().isNotEmpty ?? false) {
+    if (res["items"]?.isNotEmpty ?? false) {
       for (var e in res["items"]) {
         final offer = RecycleRequestItem.fromJson(e);
-        map_res[e["recycle_id"]]!.items.add(offer);
+        map_res[e["recycle_id"]]?.items.add(offer);
       }
     }
     if (res["offers"]?.toString().isNotEmpty ?? false) {
       for (var e in res["offers"]) {
         final offer = RequestOffer.fromJson(e);
-        map_res[e["request_id"]]!.offers.add(offer);
+        print(e["requests_id"]);
+        map_res[e["request_id"]]?.offers.add(offer);
       }
+    }
+    if (map_res.values.isEmpty) {
+      return null;
     }
 
     return map_res.values.first;
@@ -180,5 +277,17 @@ class RequestsService {
       '${ApiConfig.requestDetail}$id/complete',
       body: {"finalWeight": finalWeight, "finalPrice": finalPrice},
     );
+  }
+
+  Future<void> delivered(String id) async {
+    await ApiClient.instance.put(
+      '${ApiConfig.requestDetail}$id/complete',
+      body: {"status": "delivered"},
+    );
+  }
+
+  Future<bool> remove(String id) async {
+    var res = await ApiClient.instance.delete("${ApiConfig.requestDetail}$id");
+    return res["ok"];
   }
 }

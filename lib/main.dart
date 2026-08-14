@@ -29,7 +29,7 @@ class NamakiApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
       create: (_) => AppState()..bootstrap(),
-      child: MaterialApp(
+      builder: (context, child) => MaterialApp(
         title: 'نمکی پلاس',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),

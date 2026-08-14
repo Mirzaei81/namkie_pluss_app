@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:namaki_plus/models/category.dart';
+import 'package:namaki_plus/utils.dart';
+import 'package:namaki_plus/models/recycle_request.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
@@ -143,19 +146,19 @@ class DashboardTab extends StatelessWidget {
                     builder: (_) => const ActiveRequestsScreen(),
                   ),
                 ),
-                color: AppColors.accentSoft,
+                color: AppColors.accent,
                 child: Row(
                   children: [
                     Container(
                       width: 46,
                       height: 46,
                       decoration: BoxDecoration(
-                        color: AppColors.accent,
+                        color: AppColors.accentSoft,
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: const Icon(
                         Icons.bolt_rounded,
-                        color: Colors.white,
+                        color: Colors.amber,
                         size: 26,
                       ),
                     ),
@@ -244,9 +247,7 @@ class DashboardTab extends StatelessWidget {
   }
 
   Widget _recentList(BuildContext context, AppState app, bool isBuyer) {
-    final List<CollectionRequest> items = isBuyer
-        ? app.market.take(4).toList()
-        : app.mySellRequests().take(4).toList();
+    final List<RecycleRequest> items = app.mine.take(4).toList();
 
     if (items.isEmpty) {
       return SliverPadding(
@@ -474,7 +475,10 @@ class DashboardTab extends StatelessWidget {
               borderRadius: BorderRadius.circular(16),
             ),
             child: Center(
-              child: Text(c.name, style: const TextStyle(fontSize: 28)),
+              child: Text(
+                c.icon,
+                style: GoogleFonts.notoColorEmoji(fontSize: 24),
+              ),
             ),
           ),
           const SizedBox(width: 12),
@@ -489,6 +493,7 @@ class DashboardTab extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontWeight: FontWeight.w700,
+                    color: Colors.black,
                     fontSize: 13.5,
                   ),
                 ),
@@ -529,9 +534,11 @@ class DashboardTab extends StatelessWidget {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         gradient: LinearGradient(
+          begin: Alignment.centerRight,
+          end: Alignment.centerLeft,
           colors: [
-            AppColors.primarySoft,
-            AppColors.tealSoft.withValues(alpha: 0.6),
+            AppColors.primary,
+            AppColors.primaryLight.withValues(alpha: 0.9),
           ],
         ),
         borderRadius: BorderRadius.circular(AppRadius.lg),
@@ -563,7 +570,7 @@ class DashboardTab extends StatelessWidget {
                 SizedBox(height: 4),
                 Text(
                   'با هر معامله در حفظ محیط‌زیست سهیم می‌شوید',
-                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                  style: TextStyle(color: AppColors.text, fontSize: 12),
                 ),
               ],
             ),
@@ -576,7 +583,7 @@ class DashboardTab extends StatelessWidget {
 
 // Reusable request card
 class _RequestCard extends StatelessWidget {
-  final CollectionRequest req;
+  final RecycleRequest req;
   final bool showAction;
   const _RequestCard({required this.req, this.showAction = false});
 
@@ -599,8 +606,8 @@ class _RequestCard extends StatelessWidget {
             ),
             child: Center(
               child: Text(
-                req.categoryEmoji,
-                style: const TextStyle(fontSize: 28),
+                req.items.first.categoryIcon,
+                style: GoogleFonts.notoColorEmoji(fontSize: 24),
               ),
             ),
           ),
@@ -613,12 +620,13 @@ class _RequestCard extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        '${req.categoryName} • ${req.subtype}',
+                        '${req.items.first.categoryName} • ${req.items.first.subCategoryName}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 13.5,
+                          color: Colors.black,
                         ),
                       ),
                     ),
@@ -627,7 +635,7 @@ class _RequestCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '${faNum(req.weight.toString())} ${req.unit == 'kg' ? 'کیلوگرم' : 'عدد'} • ${formatPrice(req.totalPrice)} ریال',
+                  '${faNum((req.estimatedWeight ?? 0).toString())} کیلو  • ${_getPrice(req)}',
                   style: const TextStyle(
                     color: AppColors.primary,
                     fontWeight: FontWeight.w700,
@@ -636,24 +644,15 @@ class _RequestCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Icon(
                       Icons.location_on_rounded,
                       size: 13,
-                      color: AppColors.textLight,
+                      color: Colors.black,
                     ),
                     const SizedBox(width: 3),
-                    Expanded(
-                      child: Text(
-                        req.address,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: AppColors.textLight,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ),
+                    _locationCard(0, req.address.first, req),
                   ],
                 ),
               ],
@@ -663,6 +662,66 @@ class _RequestCard extends StatelessWidget {
       ),
     );
   }
+}
+
+String _getPrice(RecycleRequest req) {
+  var offerValue = req.offers
+      .map<num>((o) => o.price)
+      .toList()
+      .fold(0 as num, (a, b) => a > b ? a : b);
+
+  var price = (req.estimatedPrice) ?? offerValue;
+  if (price == 0) {
+    return offerValue == 0 ? 'تایین نشده' : '${formatPrice(offerValue)} ریال';
+  }
+  return '${formatPrice(price)} ریال';
+}
+
+Widget _locationCard(int idx, String address, RecycleRequest req) {
+  return Expanded(
+    child: Column(
+      children: [
+        Text(
+          address,
+          softWrap: true,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 13.5,
+            height: 1.7,
+            color: Colors.black,
+          ),
+        ),
+        if (req!.latitude.isNotEmpty && req!.longitude.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppColors.bgAlt,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.my_location_rounded,
+                  size: 16,
+                  color: AppColors.primary,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'مختصات: ${faNum((req!.latitude.elementAtOrNull(idx) ?? 0).toStringAsFixed(4))}، ${faNum((req!.longitude.elementAtOrNull(idx) ?? 0).toStringAsFixed(4))}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
 }
 
 Widget statusPill(String status) {

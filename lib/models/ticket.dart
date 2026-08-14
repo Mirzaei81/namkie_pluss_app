@@ -7,6 +7,7 @@ class Ticket {
   final String priority;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final int totalMessages;
 
   Ticket({
     required this.id,
@@ -15,6 +16,7 @@ class Ticket {
     required this.description,
     required this.status,
     required this.priority,
+    required this.totalMessages,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -27,6 +29,7 @@ class Ticket {
       title: json['title'],
       description: json['description'],
       status: json['status'],
+      totalMessages: json["total_messages"] ?? 0,
       priority: json['priority'] ?? "normal",
       createdAt: DateTime.parse(json['created_at']),
       updatedAt: DateTime.parse(json['updated_at']),
@@ -56,6 +59,7 @@ class Ticket {
       description: description,
       status: status ?? this.status,
       priority: priority ?? this.priority,
+      totalMessages: totalMessages,
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );

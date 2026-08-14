@@ -1,21 +1,35 @@
 import 'package:flutter/foundation.dart';
+import 'package:namaki_plus/models/recycle_request.dart';
+import 'package:namaki_plus/models/ticket.dart';
 import 'package:namaki_plus/models/user.dart';
 import 'package:namaki_plus/services/api_client.dart';
+import 'package:namaki_plus/services/chat_service.dart';
+import 'package:namaki_plus/services/ticket_service.dart';
 import '../models/models.dart';
 import '../services/local_store.dart';
 import '../models/category.dart' as cat;
 import '../config/api_config.dart';
-
-var store = LocalStore();
+import '../services/requests_service.dart';
 
 class AppState extends ChangeNotifier {
+  final LocalStore store = LocalStore();
   AppUser? get user => store.currentUser;
   bool get isLoggedIn => store.currentUser != null;
   bool get isBuyer => user?.role == 'buyer';
+  bool reqLoaded = false;
+  bool mineLoaded = false;
 
   List<cat.Category> categories = [];
+  List<RecycleRequest> req = [];
+  List<RecycleRequest> mine = [];
 
   Future<void> bootstrap() async {
+    await store.init();
+    if (store.categories.isEmpty || kDebugMode) {
+      await loadCategories();
+    } else {
+      categories = store.categories;
+    }
     await store.autoConfirmOverdue();
     notifyListeners();
   }
@@ -26,21 +40,41 @@ class AppState extends ChangeNotifier {
       final items = (res['items'] as List?) ?? const [];
       final subitem = (res["subcategories"] as List?) ?? const [];
       categories = items
-          .map(
-            (e) => cat.Category.fromJson(
-              e as Map<String, dynamic>,
-              subitem as List<Map<String, dynamic>>,
-            ),
-          )
+          .map((e) => cat.Category.fromJson(e as Map<String, dynamic>, subitem))
           .toList();
+      await store.seed();
+      await store.saveCategories(categories);
       notifyListeners();
-    } catch (_) {
-      /* ignore */
+    } catch (e, s) {
+      print(s);
     }
+  }
+
+  Future<void> updateRequest(RecycleRequest r) async {
+    final index = req.indexWhere((i) => i.id == r.id);
+    if (index != -1) {
+      req[index] = r;
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadMineRequests() async {
+    var reqs = await RequestsService.instance.list();
+    mine = reqs;
+    mineLoaded = true;
+    notifyListeners();
+  }
+
+  Future<void> loadAllRequests() async {
+    var reqs = await RequestsService.instance.list(all: isBuyer);
+    req = reqs;
+    reqLoaded = true;
+    notifyListeners();
   }
 
   Future<AppUser> login({required User user}) async {
     final u = await store.loginOrRegister(
+      id: user.id,
       phone: user.phone,
       name: user.name,
       role: user.role,
@@ -56,16 +90,18 @@ class AppState extends ChangeNotifier {
 
   Future<void> refresh() async {
     await store.autoConfirmOverdue();
+    await loadMineRequests();
+    await loadAllRequests();
     notifyListeners();
   }
 
   void touch() => notifyListeners();
 
   // requests
-  List<CollectionRequest> get market => store.openMarket();
-  List<CollectionRequest> get activeRequests => store.activeRequests();
-  List<CollectionRequest> mySellRequests() =>
-      user == null ? [] : store.requestsBySeller(user!.id);
+  List<RecycleRequest> get market => req;
+  List<RecycleRequest> get activeRequests =>
+      req.where((r) => r.status == "pending").toList();
+  List<RecycleRequest> mySellRequests() => user == null ? [] : req;
 
   Future<void> createRequest(CollectionRequest r) async {
     await store.createRequest(r);
@@ -81,7 +117,7 @@ class AppState extends ChangeNotifier {
     return o;
   }
 
-  Future<void> approveOrder(Order o) async {
+  Future<void> approveOrder(o) async {
     await store.approveOrder(o);
     notifyListeners();
   }
@@ -106,10 +142,9 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<Ticket> reportProblem(Order o, String reason) async {
-    final t = await store.reportProblem(o, reason, user!);
+  void reportProblem(Order o, String reason) async {
+    store.reportProblem(o, reason, user!);
     notifyListeners();
-    return t;
   }
 
   Future<void> rate(Order o, int stars, String comment) async {
@@ -149,18 +184,16 @@ class AppState extends ChangeNotifier {
     required String category,
     required String message,
   }) async {
-    final t = await store.createTicket(
-      user: user!,
-      subject: subject,
-      category: category,
-      firstMessage: message,
+    final ticket = await TicketService.instance.createTicket(
+      title: subject,
+      description: message,
     );
     notifyListeners();
-    return t;
+    return ticket;
   }
 
   Future<void> replyTicket(Ticket t, String text) async {
-    await store.replyTicket(t, 'user', text);
+    await ChatService.instance.sendTicket(t.id, text);
     notifyListeners();
   }
 
@@ -200,4 +233,17 @@ class AppState extends ChangeNotifier {
   // ratings
   List<Rating> ratingsForMe() =>
       user == null ? [] : store.ratingsForUser(user!.id);
+
+  void removeRequest(String i) {
+    req.removeWhere((o) => o.id == i);
+    mine.removeWhere((o) => o.id == i);
+    notifyListeners();
+  }
+
+  void newRequest(RecycleRequest? recycleRequest) {
+    if (recycleRequest == null) return;
+    mine.add(recycleRequest);
+    req.add(recycleRequest);
+    notifyListeners();
+  }
 }

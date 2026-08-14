@@ -23,19 +23,25 @@ dependencies:
   latlong2: ^0.9.1
   http_cache_hive_store: ^5.1.0
   flutter_map_cache: ^2.1.0
+  google_fonts: ^8.1.0
+  image_picker: ^1.2.2
+  path: ^1.9.1
+  md5_file_checksum: ^1.2.0
+  otp_autofill: ^4.1.0
+
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
-  # flutter_launcher_icons: ^0.14.1
+  flutter_launcher_icons: ^0.14.1
 
-# flutter_launcher_icons:
-#   android: true
-#   ios: false
-#   image_path: "assets/icon/app_icon.png"
-#   adaptive_icon_background: "#14653A"
-#   adaptive_icon_foreground: "assets/icon/app_icon.png"
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/icon/app_icon.png"
+  adaptive_icon_background: "#14653A"
+  adaptive_icon_foreground: "assets/icon/app_icon.png"
 
 flutter:
   uses-material-design: true

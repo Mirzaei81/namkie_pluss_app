@@ -103,12 +103,12 @@ class _VerificationScreenState extends State<VerificationScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: AppColors.infoSoft,
+                color: AppColors.info,
                 borderRadius: BorderRadius.circular(AppRadius.md),
               ),
               child: Row(
                 children: const [
-                  Icon(Icons.shield_rounded, color: AppColors.info),
+                  Icon(Icons.shield_rounded, color: AppColors.infoSoft),
                   SizedBox(width: 10),
                   Expanded(
                     child: Text(

@@ -1,13 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:namaki_plus/services/api_client.dart';
 import 'package:namaki_plus/services/auth_service.dart';
+import 'package:otp_autofill/otp_autofill.dart';
 import 'package:provider/provider.dart';
 
-import '../services/api_client copy.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/widgets.dart';
 import 'home_screen.dart';
+
+class SampleStrategy extends OTPStrategy {
+  @override
+  Future<String> listenForCode() {
+    return Future.delayed(
+      const Duration(seconds: 4),
+      () => 'Your code is 54321',
+    );
+  }
+}
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -21,6 +32,10 @@ class _LoginScreenState extends State<LoginScreen> {
   final _codeCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
 
+  late OTPInteractor _otpInteractor;
+  late OTPTextEditController controller;
+  final scaffoldKey = GlobalKey();
+
   String? _requestId;
   bool _otpSent = false;
   bool _loading = false;
@@ -28,6 +43,14 @@ class _LoginScreenState extends State<LoginScreen> {
   String? _demoCode;
   String? _error;
   String _role = 'seller';
+  @override
+  void initState() {
+    _otpInteractor = OTPInteractor();
+    _otpInteractor.getAppSignature().then(
+      (value) => print('signature - $value'),
+    );
+    super.initState();
+  }
 
   @override
   void dispose() {
@@ -47,6 +70,17 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
     });
     try {
+      controller =
+          OTPTextEditController(
+            codeLength: 5,
+            onCodeReceive: (code) {
+              _codeCtrl.text = code.toString();
+              _verifyOtp();
+            },
+          )..startListenUserConsent((code) {
+            final exp = RegExp(r'(\d{5})');
+            return exp.stringMatch(code ?? '') ?? '';
+          }, strategies: [SampleStrategy()]);
       final r = await AuthService.instance.requestOtp(
         phone: _phoneCtrl.text.trim(),
       );
@@ -56,6 +90,7 @@ class _LoginScreenState extends State<LoginScreen> {
         _requestId = r.requestId;
         _loading = false;
       });
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -70,7 +105,7 @@ class _LoginScreenState extends State<LoginScreen> {
         _ok = false;
         _error = e.message;
       });
-    } catch (e) {
+    } catch (e, s) {
       setState(() {
         _loading = false;
         _ok = false;
@@ -98,6 +133,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       await Provider.of<AppState>(context, listen: false).login(user: user);
       Navigator.of(
+        // ignore: use_build_context_synchronously
         context,
       ).pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
     } on ApiException catch (e) {
@@ -106,6 +142,7 @@ class _LoginScreenState extends State<LoginScreen> {
         _error = e.message;
       });
     } catch (e) {
+      print(e);
       setState(() {
         _loading = false;
         _error = 'خطا در ورود';
@@ -198,24 +235,24 @@ class _LoginScreenState extends State<LoginScreen> {
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: AppColors.errorSoft,
+                        color: AppColors.error,
                         borderRadius: BorderRadius.circular(AppRadius.sm),
                       ),
                       child: Row(
                         children: [
                           const Icon(
                             Icons.error_outline_rounded,
-                            color: AppColors.error,
+                            color: AppColors.errorSoft,
                             size: 20,
                           ),
                           const SizedBox(width: 8),
-                          _ok && _error != null && _error!.isNotEmpty
+                          _ok || _error == null || _error!.isEmpty
                               ? SizedBox.shrink()
                               : Expanded(
                                   child: Text(
                                     _error!,
                                     style: const TextStyle(
-                                      color: AppColors.error,
+                                      color: Colors.white,
                                       fontWeight: FontWeight.w600,
                                       fontSize: 13,
                                     ),

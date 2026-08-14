@@ -2,6 +2,7 @@
 // Category model (recyclable types)
 // ============================================================
 class SubCategory {
+  final String id;
   final Category category;
   final String name;
   final String slug;
@@ -12,6 +13,7 @@ class SubCategory {
   final bool isActive;
 
   SubCategory({
+    required this.id,
     required this.category,
     required this.name,
     required this.slug,
@@ -21,20 +23,20 @@ class SubCategory {
     required this.basePrice,
     required this.isActive,
   });
-  factory SubCategory.fromJson(Map<String, dynamic> j, Category cat) =>
-      SubCategory(
-        category: cat,
-        name: (j['name'] ?? '').toString(),
-        slug: (j['slug'] ?? '').toString(),
-        icon: j['icon']?.toString(),
-        unit: (j['unit'] ?? 'kg').toString(),
-        basePrice: (j['base_price'] ?? 0) as num,
-        isActive: (j['is_active'] ?? 1) == 1 || j['is_active'] == true,
-        description: '',
-      );
+  factory SubCategory.fromJson(dynamic j, Category cat) => SubCategory(
+    category: cat,
+    id: (j["sub_id"] ?? '').toString(),
+    name: (j['name'] ?? '').toString(),
+    slug: (j['slug'] ?? '').toString(),
+    icon: j['icon']?.toString(),
+    unit: (j['unit'] ?? 'kg').toString(),
+    basePrice: (j['base_price'] ?? 0) as num,
+    isActive: (j['is_active'] ?? 1) == 1 || j['is_active'] == true,
+    description: '',
+  );
 
   Map<String, dynamic> toJson() => {
-    'category': category.id,
+    'category_id': category.id,
     'name': name,
     'slug': slug,
     'icon': icon,
@@ -66,10 +68,7 @@ class Category {
     required this.isActive,
   });
 
-  factory Category.fromJson(
-    Map<String, dynamic> j,
-    List<Map<String, dynamic>> subj,
-  ) {
+  factory Category.fromJson(Map<String, dynamic> j, List<dynamic> subj) {
     var cat = Category(
       id: (j['id'] ?? '').toString(),
       name: (j['name'] ?? '').toString(),
@@ -80,11 +79,12 @@ class Category {
       sortOrder: (j['sort_order'] ?? 0) as int,
       isActive: (j['is_active'] ?? 1) == 1 || j['is_active'] == true,
     );
-    subj.map((e) {
+    for (var e in subj) {
       if (e['category_id'] == cat.id) {
-        cat.subcats.add(SubCategory.fromJson(e, cat));
+        var sub = SubCategory.fromJson(e, cat);
+        cat.subcats.add(sub);
       }
-    });
+    }
     return cat;
   }
 

@@ -1,19 +1,48 @@
 import 'package:flutter/material.dart';
+import 'package:namaki_plus/models/ticket.dart';
+import 'package:namaki_plus/screens/ticket_screen..dart';
+import 'package:namaki_plus/services/ticket_service.dart';
 import 'package:provider/provider.dart';
 
-import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/widgets.dart';
-import 'ticket_detail_screen.dart';
 
-class SupportScreen extends StatelessWidget {
+class SupportScreen extends StatefulWidget {
   const SupportScreen({super.key});
+
+  @override
+  State<SupportScreen> createState() => _SupportScreenState();
+
+  static const _label = TextStyle(
+    fontWeight: FontWeight.w700,
+    fontSize: 13,
+    color: Colors.black,
+  );
+}
+
+class _SupportScreenState extends State<SupportScreen> {
+  List<Ticket> tickets = [];
+  bool _loading = false;
+  @override
+  void initState() {
+    _load();
+    super.initState();
+  }
+
+  void _load() async {
+    setState(() {
+      _loading = true;
+    });
+    tickets = await TicketService.instance.getTickets();
+    setState(() {
+      _loading = false;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
-    final tickets = app.myTickets();
 
     return Scaffold(
       appBar: AppBar(
@@ -29,7 +58,9 @@ class SupportScreen extends StatelessWidget {
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
         ),
       ),
-      body: tickets.isEmpty
+      body: _loading
+          ? Center(child: CircularProgressIndicator())
+          : tickets.isEmpty
           ? EmptyState(
               icon: Icons.support_agent_rounded,
               title: 'تیکتی ندارید',
@@ -84,13 +115,13 @@ class SupportScreen extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 2),
               const Text(
                 'تیکت جدید',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 16),
-              const Text('موضوع', style: _label),
+              const Text('موضوع', style: SupportScreen._label),
               const SizedBox(height: 8),
               TextField(
                 controller: subject,
@@ -103,7 +134,7 @@ class SupportScreen extends StatelessWidget {
                 decoration: const InputDecoration(hintText: 'موضوع تیکت'),
               ),
               const SizedBox(height: 14),
-              const Text('دسته‌بندی', style: _label),
+              const Text('دسته‌بندی', style: SupportScreen._label),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -135,7 +166,7 @@ class SupportScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 14),
-              const Text('پیام', style: _label),
+              const Text('پیام', style: SupportScreen._label),
               const SizedBox(height: 8),
               TextField(
                 controller: message,
@@ -160,11 +191,12 @@ class SupportScreen extends StatelessWidget {
                     return;
                   }
                   Navigator.pop(ctx);
-                  await app.createTicket(
+                  final ticket = await app.createTicket(
                     subject: subject.text.trim(),
                     category: category,
                     message: message.text.trim(),
                   );
+                  tickets.add(ticket);
                   if (!context.mounted) return;
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
@@ -172,6 +204,7 @@ class SupportScreen extends StatelessWidget {
                       backgroundColor: AppColors.success,
                     ),
                   );
+                  _load();
                 },
               ),
             ],
@@ -211,8 +244,6 @@ class SupportScreen extends StatelessWidget {
       ),
     );
   }
-
-  static const _label = TextStyle(fontWeight: FontWeight.w700, fontSize: 13);
 }
 
 class _TicketCard extends StatelessWidget {
@@ -243,9 +274,7 @@ class _TicketCard extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 12),
       child: AppCard(
         onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => TicketDetailScreen(ticketId: ticket.id),
-          ),
+          MaterialPageRoute(builder: (_) => TicketScreen(ticketId: ticket.id)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -254,12 +283,13 @@ class _TicketCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    ticket.subject,
+                    ticket.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 14,
+                      color: Colors.black,
                     ),
                   ),
                 ),
@@ -268,7 +298,7 @@ class _TicketCard extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              ticket.messages.isNotEmpty ? ticket.messages.last.text : '',
+              ticket.description.isNotEmpty ? ticket.description : '',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -286,7 +316,7 @@ class _TicketCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  '${faNum('${ticket.messages.length}')} پیام',
+                  '${faNum('${ticket.totalMessages}')} پیام',
                   style: const TextStyle(
                     color: AppColors.textLight,
                     fontSize: 11,

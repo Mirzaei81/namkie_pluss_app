@@ -15,7 +15,7 @@ class ApiConfig {
   /// Base URL for Socket.IO connection
   static const String wsUrl = String.fromEnvironment(
     'WS_URL',
-    defaultValue: 'http://81.12.30.115:80',
+    defaultValue: 'http://localhost:4000',
   );
 
   /// HTTP request timeout
@@ -24,6 +24,8 @@ class ApiConfig {
 
   /// Number of automatic retries for transient errors
   static const int maxRetries = 2;
+  static const int maxMapCalls = 50;
+  static const Duration mapCallDuration = Duration(days: 1);
 
   /// API version
   static const String appVersion = '2.0.0';
@@ -47,6 +49,7 @@ class ApiConfig {
   static const requestsList = '/api/requests';
   static const requestsAll = '/api/requests?all=true';
   static const requestsCreate = '/api/requests';
+  static const requestsUpadre = '/api/requests';
   static const requestDetail = '/api/requests/'; // + :id
 
   static const paymentsInit = '/api/payments/init';
@@ -61,7 +64,7 @@ class ApiConfig {
 
   static const uploadImage = '/api/uploads/image';
 
-  static const chatRoom = '/api/public/chat/'; // + :requestId
+  static const chatRoom = '/api/chat/'; // + :requestId
   static const ticketchatRoom = '/api/chat/ticket/'; // + :ticketId
   static const ticket = "/api/public/ticket/";
 

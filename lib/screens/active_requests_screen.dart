@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:namaki_plus/models/recycle_request.dart';
+import 'package:namaki_plus/utils.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
@@ -21,14 +24,15 @@ class ActiveRequestsScreen extends StatelessWidget {
           ? const EmptyState(
               icon: Icons.bolt_rounded,
               title: 'درخواست فعالی نیست',
-              subtitle: 'در حال حاضر درخواست فعالی در سیستم ثبت نشده است.')
+              subtitle: 'در حال حاضر درخواست فعالی در سیستم ثبت نشده است.',
+            )
           : RefreshIndicator(
               color: AppColors.primary,
               onRefresh: () => app.refresh(),
               child: ListView.builder(
                 padding: const EdgeInsets.all(16),
                 itemCount: items.length,
-                itemBuilder: (context, i) => _Card(req: items[i]),
+                itemBuilder: (context, i) => _Card(req: items[i]!),
               ),
             ),
     );
@@ -36,7 +40,7 @@ class ActiveRequestsScreen extends StatelessWidget {
 }
 
 class _Card extends StatelessWidget {
-  final CollectionRequest req;
+  final RecycleRequest req;
   const _Card({required this.req});
 
   @override
@@ -44,8 +48,11 @@ class _Card extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: AppCard(
-        onTap: () => Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) => RequestDetailScreen(requestId: req.id))),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => RequestDetailScreen(requestId: req.id),
+          ),
+        ),
         child: Row(
           children: [
             Container(
@@ -56,8 +63,11 @@ class _Card extends StatelessWidget {
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Center(
-                  child: Text(req.categoryEmoji,
-                      style: const TextStyle(fontSize: 28))),
+                child: Text(
+                  req.items.first.categoryIcon,
+                  style: GoogleFonts.notoColorEmoji(fontSize: 24),
+                ),
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -67,11 +77,15 @@ class _Card extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: Text('${req.categoryName} • ${req.subtype}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w700, fontSize: 13.5)),
+                        child: Text(
+                          '${req.items.first.categoryName} • ${req.items.first.subCategoryName}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                          ),
+                        ),
                       ),
                       StatusPill(
                         label: req.status == 'open' ? 'باز' : 'رزرو',
@@ -86,24 +100,23 @@ class _Card extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                      '${faNum(req.weight.toString())} ${req.unit == 'kg' ? 'کیلو' : 'عدد'} • ${formatPrice(req.totalPrice)} ریال',
-                      style: const TextStyle(
-                          color: AppColors.primary,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 12.5)),
+                    '${faNum((req.estimatedWeight ?? 0).toString())} کیلو  • ${(req.estimatedPrice ?? 0) == 0 ? "ناشاخته" : formatPrice(req.estimatedPrice ?? 0)} تومان',
+                    style: const TextStyle(
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12.5,
+                    ),
+                  ),
                   const SizedBox(height: 4),
                   Row(
                     children: [
-                      const Icon(Icons.location_on_rounded,
-                          size: 13, color: AppColors.textLight),
-                      const SizedBox(width: 3),
-                      Expanded(
-                        child: Text(req.address,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                color: AppColors.textLight, fontSize: 11)),
+                      const Icon(
+                        Icons.location_on_rounded,
+                        size: 13,
+                        color: AppColors.textLight,
                       ),
+                      const SizedBox(width: 3),
+                      ...req.address.mapIndexed(_locationCard),
                     ],
                   ),
                 ],
@@ -112,6 +125,41 @@ class _Card extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _locationCard(int idx, String address) {
+    return Column(
+      children: [
+        Text(address, style: const TextStyle(fontSize: 13.5, height: 1.7)),
+        if (req!.latitude.isNotEmpty && req!.longitude.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppColors.bgAlt,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.my_location_rounded,
+                  size: 16,
+                  color: AppColors.primary,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'مختصات: ${faNum((req!.latitude.elementAtOrNull(idx) ?? 0).toStringAsFixed(4))}، ${faNum((req!.longitude.elementAtOrNull(idx) ?? 0).toStringAsFixed(4))}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

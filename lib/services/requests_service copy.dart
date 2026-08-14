@@ -29,7 +29,9 @@ class RequestsService {
         if (radiusKm != null) 'radius_km': radiusKm,
       },
     );
+    final requests = (res["requests"] as List) ?? const [];
     final items = (res['items'] as List?) ?? const [];
+    final offers = (res['offers'] as List?) ?? const [];
     return items
         .map(
           (e) => RecycleRequest.fromJson(Map<String, dynamic>.from(e as Map)),
@@ -66,9 +68,9 @@ class RequestsService {
     required String description,
     num? estimatedWeight,
     num? estimatedPrice,
-    String? address,
-    required double latitude,
-    required double longitude,
+    List<String> address = const [],
+    required List<double> latitude,
+    required List<double> longitude,
     List<String>? photos,
   }) async {
     final res = await ApiClient.instance.post(
@@ -79,7 +81,7 @@ class RequestsService {
         'description': description,
         if (estimatedWeight != null) 'estimated_weight': estimatedWeight,
         if (estimatedPrice != null) 'estimated_price': estimatedPrice,
-        if (address != null) 'address': address,
+        'address': address,
         'latitude': latitude,
         'longitude': longitude,
         if (photos != null) 'photos': photos,

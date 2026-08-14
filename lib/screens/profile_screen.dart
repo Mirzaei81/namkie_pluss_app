@@ -581,8 +581,14 @@ class ProfileScreen extends StatelessWidget {
           final ok = await showDialog<bool>(
             context: context,
             builder: (ctx) => AlertDialog(
-              title: const Text('خروج از حساب'),
-              content: const Text('آیا از خروج اطمینان دارید؟'),
+              title: const Text(
+                'خروج از حساب',
+                style: TextStyle(color: Colors.black),
+              ),
+              content: const Text(
+                'آیا از خروج اطمینان دارید؟',
+                style: TextStyle(color: Colors.black),
+              ),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(ctx, false),

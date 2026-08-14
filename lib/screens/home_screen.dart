@@ -38,12 +38,13 @@ class _HomeScreenState extends State<HomeScreen> {
     final isBuyer = app.isBuyer;
 
     // center tab content differs by role
-    final Widget centerPage =
-        isBuyer ? const MarketScreen() : const CreateRequestScreen();
+    final Widget centerPage = isBuyer
+        ? const MarketScreen()
+        : const CreateRequestScreen();
 
     final pages = <Widget>[
       DashboardTab(onGoTab: _goTab),
-      const OrdersScreen(),
+      OrdersScreen(key: UniqueKey()),
       centerPage,
       const SupportScreen(),
       const ProfileScreen(),
@@ -64,7 +65,7 @@ class _HomeScreenState extends State<HomeScreen> {
             color: Colors.black.withValues(alpha: 0.06),
             blurRadius: 18,
             offset: const Offset(0, -4),
-          )
+          ),
         ],
       ),
       child: SafeArea(
@@ -96,16 +97,20 @@ class _HomeScreenState extends State<HomeScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 4),
-            Icon(icon,
-                color: selected ? AppColors.primary : AppColors.textLight,
-                size: 24),
+            Icon(
+              icon,
+              color: selected ? AppColors.primary : AppColors.textLight,
+              size: 24,
+            ),
             const SizedBox(height: 4),
-            Text(label,
-                style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color:
-                        selected ? AppColors.primary : AppColors.textLight)),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? AppColors.primary : AppColors.textLight,
+              ),
+            ),
           ],
         ),
       ),
@@ -134,11 +139,14 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Icon(icon, color: Colors.white, size: 28),
             ),
             const SizedBox(height: 2),
-            Text(label,
-                style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: selected ? AppColors.primary : AppColors.textLight)),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: selected ? AppColors.primary : AppColors.textLight,
+              ),
+            ),
           ],
         ),
       ),
@@ -156,8 +164,9 @@ class NotifBell extends StatelessWidget {
       clipBehavior: Clip.none,
       children: [
         GestureDetector(
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
-              builder: (_) => const NotificationsScreen())),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+          ),
           child: Container(
             width: 40,
             height: 40,
@@ -165,8 +174,11 @@ class NotifBell extends StatelessWidget {
               color: Colors.white.withValues(alpha: 0.2),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: const Icon(Icons.notifications_rounded,
-                color: Colors.white, size: 20),
+            child: const Icon(
+              Icons.notifications_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
           ),
         ),
         if (app.unread > 0)
@@ -176,14 +188,19 @@ class NotifBell extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.all(5),
               decoration: const BoxDecoration(
-                  color: AppColors.error, shape: BoxShape.circle),
+                color: AppColors.error,
+                shape: BoxShape.circle,
+              ),
               constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
-              child: Text(faNum('${app.unread}'),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700)),
+              child: Text(
+                faNum('${app.unread}'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
           ),
       ],

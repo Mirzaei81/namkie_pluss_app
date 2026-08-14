@@ -45,11 +45,7 @@ class AppCard extends StatelessWidget {
       margin: margin,
       child: Material(
         color: Colors.transparent,
-        child: InkWell(
-          borderRadius: r,
-          onTap: onTap,
-          child: body,
-        ),
+        child: InkWell(borderRadius: r, onTap: onTap, child: body),
       ),
     );
   }
@@ -80,6 +76,7 @@ class GradientButton extends StatelessWidget {
       opacity: disabled ? 0.7 : 1,
       child: Container(
         height: height,
+        width: double.infinity,
         decoration: BoxDecoration(
           gradient: gradient,
           borderRadius: BorderRadius.circular(AppRadius.md),
@@ -96,7 +93,9 @@ class GradientButton extends StatelessWidget {
                       width: 22,
                       height: 22,
                       child: CircularProgressIndicator(
-                          color: Colors.white, strokeWidth: 2.4),
+                        color: Colors.white,
+                        strokeWidth: 2.4,
+                      ),
                     )
                   : Row(
                       mainAxisSize: MainAxisSize.min,
@@ -145,22 +144,33 @@ class SectionHeader extends StatelessWidget {
           Icon(icon, size: 20, color: AppColors.primary),
           const SizedBox(width: 8),
         ],
-        Text(title,
-            style: const TextStyle(
-                fontSize: 17, fontWeight: FontWeight.w800)),
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: Colors.black,
+          ),
+        ),
         const Spacer(),
         if (actionLabel != null)
           GestureDetector(
             onTap: onAction,
             child: Row(
               children: [
-                Text(actionLabel!,
-                    style: const TextStyle(
-                        color: AppColors.primary,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13)),
-                const Icon(Icons.chevron_left,
-                    color: AppColors.primary, size: 18),
+                Text(
+                  actionLabel!,
+                  style: const TextStyle(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                  ),
+                ),
+                const Icon(
+                  Icons.chevron_left,
+                  color: AppColors.primary,
+                  size: 18,
+                ),
               ],
             ),
           ),
@@ -198,9 +208,14 @@ class StatusPill extends StatelessWidget {
             Icon(icon, size: 13, color: color),
             const SizedBox(width: 5),
           ],
-          Text(label,
-              style: TextStyle(
-                  color: color, fontWeight: FontWeight.w700, fontSize: 12)),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+            ),
+          ),
         ],
       ),
     );
@@ -226,35 +241,44 @@ class EmptyState extends StatelessWidget {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 96,
-              height: 96,
-              decoration: BoxDecoration(
-                color: AppColors.primarySoft,
-                shape: BoxShape.circle,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 96,
+                height: 96,
+                decoration: BoxDecoration(
+                  color: AppColors.primarySoft,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, size: 46, color: AppColors.primary),
               ),
-              child: Icon(icon, size: 46, color: AppColors.primary),
-            ),
-            const SizedBox(height: 20),
-            Text(title,
+              const SizedBox(height: 20),
+              Text(
+                title,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                    fontSize: 17, fontWeight: FontWeight.w700)),
-            if (subtitle != null) ...[
-              const SizedBox(height: 8),
-              Text(subtitle!,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.black,
+                ),
+              ),
+              if (subtitle != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  subtitle!,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
-                      color: AppColors.textMuted, fontSize: 14, height: 1.6)),
+                    color: AppColors.textMuted,
+                    fontSize: 14,
+                    height: 1.6,
+                  ),
+                ),
+              ],
+              if (action != null) ...[const SizedBox(height: 24), action!],
             ],
-            if (action != null) ...[
-              const SizedBox(height: 24),
-              action!,
-            ],
-          ],
+          ),
         ),
       ),
     );
@@ -266,8 +290,7 @@ class SkeletonBox extends StatelessWidget {
   final double? width;
   final double height;
   final double radius;
-  const SkeletonBox(
-      {super.key, this.width, this.height = 16, this.radius = 8});
+  const SkeletonBox({super.key, this.width, this.height = 16, this.radius = 8});
 
   @override
   Widget build(BuildContext context) {
@@ -280,6 +303,54 @@ class SkeletonBox extends StatelessWidget {
       ),
     );
   }
+}
+
+class PinPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    Paint paint = Paint()
+      ..color = Colors
+          .white // Change to your preferred background color
+      ..style = PaintingStyle.fill;
+
+    // Define the path for the speech bubble
+    Path path = Path();
+    double cornerRadius = 12;
+    double arrowHeight = 10;
+    double arrowWidth = 15;
+
+    // Draw rounded rectangle
+    path.addRRect(
+      RRect.fromLTRBR(
+        0,
+        0,
+        size.width,
+        size.height - arrowHeight,
+        Radius.circular(cornerRadius),
+      ),
+    );
+
+    // Draw the triangle at the bottom center
+    path.moveTo(size.width / 2 - arrowWidth / 2, size.height - arrowHeight);
+    path.lineTo(size.width / 2, size.height);
+    path.lineTo(size.width / 2 + arrowWidth / 2, size.height - arrowHeight);
+    path.close();
+
+    // Add a small shadow for depth (optional)
+    canvas.drawShadow(path, Colors.black, 3.0, true);
+
+    canvas.drawPath(path, paint);
+
+    // Optional: Add a border
+    Paint borderPaint = Paint()
+      ..color = Colors.grey.withOpacity(0.5)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    canvas.drawPath(path, borderPaint);
+  }
+
+  @override
+  bool shouldRepaint(CustomPainter oldDelegate) => false;
 }
 
 /// Helpers to map persian numerals & price formatting.

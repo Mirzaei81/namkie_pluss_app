@@ -1,4 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_map_cache/flutter_map_cache.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:http_cache_hive_store/http_cache_hive_store.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:namaki_plus/models/recycle_request.dart';
+import 'package:namaki_plus/services/api_client.dart';
+import 'package:namaki_plus/services/map_service.dart';
+import 'package:namaki_plus/services/requests_service.dart';
+import 'package:namaki_plus/utils.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
@@ -17,56 +28,235 @@ class MarketScreen extends StatefulWidget {
 
 class _MarketScreenState extends State<MarketScreen> {
   String _filter = 'all';
+  LatLng loc = LatLng(35, 35);
+  List<Marker> _markers = [];
+  String? path;
+  bool _loading = true;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+    });
+    try {
+      List<RecycleRequest> list;
+      List<Marker> markers = [];
+      var currentLoc = await MapService.instance.getCurrentLocation();
+      path = await MapService.instance.getCachePath();
+      final lat = currentLoc.$1.latitude;
+      final lng = currentLoc.$1.longitude;
+      list = await RequestsService.instance.nearby(lat, lng);
+      markers = [];
+      for (var req in list) {
+        for (int i = 0; i < req.address.length; i++) {
+          markers.add(
+            Marker(
+              point: LatLng(
+                req.latitude.elementAtOrNull(i) ?? lat,
+                req.longitude.elementAtOrNull(i) ?? lng,
+              ),
+              width: 40,
+              height: 40,
+              child: GestureDetector(
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => RequestDetailScreen(requestId: req.id),
+                    ),
+                  );
+                },
+                child: CustomPaint(
+                  painter: PinPainter(),
+                  child: Container(
+                    padding: EdgeInsets.only(
+                      bottom: 0,
+                    ), // Space for the "pointy" part
+                    alignment: Alignment.center,
+                    child: Text(
+                      req.items.first.categoryIcon,
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.notoColorEmoji(
+                        fontSize: 24,
+                      ), // Adjusted slightly for fit
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+      }
+      if (markers.isNotEmpty) {
+        setState(() {
+          loc = markers[0].point;
+        });
+      }
+      setState(() {
+        _markers = markers;
+        _loading = false;
+      });
+    } on ApiException catch (e, stacktrace) {
+      print(stacktrace);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.message, style: TextStyle(color: AppColors.text)),
+            backgroundColor: AppColors.error,
+          ),
+        );
+        setState(() {
+          _loading = false;
+        });
+      }
+    } catch (e, stacktrace) {
+      print(e);
+      print(stacktrace);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'خطا در دریافت لیست',
+              style: TextStyle(color: AppColors.text),
+            ),
+            backgroundColor: AppColors.error,
+          ),
+        );
+        setState(() {
+          _loading = false;
+        });
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
-    var items = app.market;
+    var items = app.req;
     if (_filter != 'all') {
-      items = items.where((r) => r.categoryId == _filter).toList();
+      items = items.where((r) => r.items.first.categoryId == _filter).toList();
     }
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('بازار درخواست‌های جمع‌آوری'),
-        automaticallyImplyLeading: false,
+        automaticallyImplyLeading: true,
+        leading: _filter == 'all'
+            ? GestureDetector(
+                onTap: () => setState(() {
+                  _filter = 'all';
+                }),
+                child: Icon(Icons.arrow_back),
+              )
+            : SizedBox.shrink(),
       ),
-      body: Column(
-        children: [
-          // filter chips
-          SizedBox(
-            height: 48,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+      body: !app.reqLoaded
+          ? Center(child: CircularProgressIndicator())
+          : _filter == "map"
+          ? _map()
+          : Column(
               children: [
-                _chip('all', '🗂️', 'همه'),
-                ...Provider.of<LocalStore>(
-                  context,
-                ).categories.map((c) => _chip(c.id, c.icon, c.name)),
+                // filter chips
+                SizedBox(
+                  height: 48,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    children: [
+                      _chip('all', '🗂️', 'همه'),
+                      _chip('map', '🗺️', 'نفشه'),
+                      ...LocalStore.instance.categories.map(
+                        (c) => _chip(c.id, c.icon, c.name),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: items.isEmpty
+                      ? const EmptyState(
+                          icon: Icons.storefront_rounded,
+                          title: 'درخواستی موجود نیست',
+                          subtitle:
+                              'در حال حاضر درخواست جمع‌آوری بازی وجود ندارد.',
+                        )
+                      : RefreshIndicator(
+                          color: AppColors.primary,
+                          onRefresh: () => app.refresh(),
+                          child: ListView.builder(
+                            padding: const EdgeInsets.all(16),
+                            itemCount: items.length,
+                            itemBuilder: (context, i) =>
+                                _MarketCard(req: items[i]),
+                          ),
+                        ),
+                ),
               ],
             ),
-          ),
-          Expanded(
-            child: items.isEmpty
-                ? const EmptyState(
-                    icon: Icons.storefront_rounded,
-                    title: 'درخواستی موجود نیست',
-                    subtitle: 'در حال حاضر درخواست جمع‌آوری بازی وجود ندارد.',
-                  )
-                : RefreshIndicator(
-                    color: AppColors.primary,
-                    onRefresh: () => app.refresh(),
-                    child: ListView.builder(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: items.length,
-                      itemBuilder: (context, i) => _MarketCard(req: items[i]),
-                    ),
-                  ),
-          ),
-        ],
-      ),
     );
+  }
+
+  Widget _map() {
+    final LatLng southWest = LatLng(
+      (loc?.latitude ?? 35) + 0.18,
+      (loc?.longitude ?? 35) + 0.18,
+    );
+    final LatLng northEast = LatLng(
+      (loc?.latitude ?? 35) - 0.18,
+      (loc?.longitude ?? 35) - 0.18,
+    );
+    final LatLngBounds bounds = LatLngBounds(southWest, northEast);
+    return _loading
+        ? const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: CircularProgressIndicator(),
+            ),
+          )
+        : _markers.isEmpty
+        ? const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.wrong_location,
+                    color: AppColors.textMuted,
+                    size: 32,
+                  ),
+                  Text(
+                    "هیچ محصولی یافت نشد",
+                    style: TextStyle(color: Colors.black),
+                  ),
+                ],
+              ),
+            ),
+          )
+        : FlutterMap(
+            options: MapOptions(
+              initialCenter: loc,
+              initialZoom: 14.0,
+              cameraConstraint: CameraConstraint.contain(bounds: bounds),
+            ),
+            children: [
+              TileLayer(
+                urlTemplate:
+                    "https://map.ir/shiveh/xyz/1.0.0/Shiveh:Shiveh@EPSG:3857@png/{z}/{x}/{y}.png"
+                    "?x-api-key=eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2In0.eyJhdWQiOiI0MDc1NyIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2IiwiaWF0IjoxNzgxNTUxOTk2LCJuYmYiOjE3ODE1NTE5OTYsImV4cCI6MTc4Mzc5ODM5Niwic3ViIjoiIiwic2NvcGVzIjpbImJhc2ljIl19.CXA2EzjYbY90Maqxawn1yoWi9lw4--Hm3ifoVM1c8MvfFdC7HHzYBCy25r_5apQjdDErePp7PLybWcPRTQcgMSXPsv_oxjSMdBOccX0ukriS9AyUA908fxOgZlSWX1QPbrsBQxm8HFfRjECNQECTj124bhB3sdpOufhfdMUbN2unrb7t1-Rkivrte3EKTbs4QCR-T5TYzE7klNdkYV4N9OTkihhMnL_mtHFBryAh8ldfbDYKskYLaHnERKI3U7cIt45RjLKaX1S_1X70bPd4vtGTLbCks4qgn-fLzHt-p3qIQrAqgsfcrx4oJGmFqrgGBKW-4ngLraMdytidaPZWKQ",
+                tileProvider: CachedTileProvider(
+                  // maxStale keeps the tile cached for the given Duration and
+                  // tries to revalidate the next time it gets requested maxStale: const Duration(days: 30),
+                  store: HiveCacheStore(path, hiveBoxName: 'HiveCacheStore'),
+                ),
+
+                errorTileCallback: (tile, error, stackTrace) =>
+                    print("$tile , $error,$stackTrace"),
+              ),
+              MarkerLayer(markers: _markers),
+            ],
+          );
   }
 
   Widget _chip(String id, String emoji, String name) {
@@ -100,7 +290,7 @@ class _MarketScreenState extends State<MarketScreen> {
 }
 
 class _MarketCard extends StatelessWidget {
-  final CollectionRequest req;
+  final RecycleRequest req;
   const _MarketCard({required this.req});
 
   @override
@@ -127,8 +317,8 @@ class _MarketCard extends StatelessWidget {
                   ),
                   child: Center(
                     child: Text(
-                      req.categoryEmoji,
-                      style: const TextStyle(fontSize: 30),
+                      req.items.first.categoryIcon,
+                      style: GoogleFonts.notoColorEmoji(fontSize: 24),
                     ),
                   ),
                 ),
@@ -138,12 +328,13 @@ class _MarketCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${req.categoryName} • ${req.subtype}',
+                        '${req.items.first.categoryName} • ${req.items.first.subCategoryName}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 14.5,
+                          color: Colors.black,
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -156,7 +347,7 @@ class _MarketCard extends StatelessWidget {
                           ),
                           const SizedBox(width: 3),
                           Text(
-                            req.sellerName,
+                            req.sellerName ?? "بی نام",
                             style: const TextStyle(
                               color: AppColors.textMuted,
                               fontSize: 12,
@@ -174,17 +365,20 @@ class _MarketCard extends StatelessWidget {
               children: [
                 _info(
                   Icons.scale_rounded,
-                  '${faNum(req.weight.toString())} ${req.unit == 'kg' ? 'کیلو' : 'عدد'}',
+                  '${faNum((req.estimatedWeight ?? 0).toString())} ${'کیلو'}',
                 ),
                 const SizedBox(width: 16),
                 _info(
                   Icons.payments_rounded,
-                  '${formatPrice(req.totalPrice)} ریال',
+                  req.estimatedPrice == 0
+                      ? "تایین نشده"
+                      : '${formatPrice(req.estimatedPrice ?? 0)} ریال',
                 ),
               ],
             ),
             const SizedBox(height: 8),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Icon(
                   Icons.location_on_rounded,
@@ -193,14 +387,8 @@ class _MarketCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 4),
                 Expanded(
-                  child: Text(
-                    req.address,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: AppColors.textLight,
-                      fontSize: 11.5,
-                    ),
+                  child: Column(
+                    children: req.address.mapIndexed(_locationCard).toList(),
                   ),
                 ),
               ],
@@ -214,7 +402,8 @@ class _MarketCard extends StatelessWidget {
                 height: 46,
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (_) => RequestDetailScreen(requestId: req.id),
+                    builder: (_) =>
+                        RequestDetailScreen(requestId: req.id, editMode: false),
                   ),
                 ),
               ),
@@ -238,6 +427,51 @@ class _MarketCard extends StatelessWidget {
             color: AppColors.primaryDark,
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _locationCard(int idx, String address) {
+    return Column(
+      children: [
+        Text(
+          address,
+          softWrap: true,
+          maxLines: 3,
+          overflow: TextOverflow.fade,
+          style: const TextStyle(
+            fontSize: 13.5,
+            height: 1.7,
+            color: Colors.black,
+          ),
+        ),
+        if (req.latitude.isNotEmpty && req.longitude.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppColors.bgAlt,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.my_location_rounded,
+                  size: 16,
+                  color: AppColors.primary,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'مختصات: ${faNum((req.latitude.elementAtOrNull(idx) ?? 0).toStringAsFixed(4))}، ${faNum((req.longitude.elementAtOrNull(idx) ?? 0).toStringAsFixed(4))}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
