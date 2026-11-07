@@ -182,7 +182,9 @@ class _OrderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
     final isSeller = app.user?.id == order.sellerId;
-    final counter = isSeller ? order.sellerName : order.buyerName;
+    final counter = isSeller
+        ? order.sellerName
+        : order.buyerName ?? 'در انتظار مشتری';
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
@@ -282,9 +284,7 @@ class _OrderCard extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(height: 8),
-            _statusHint(isSeller),
-            const SizedBox(height: 12),
+            ..._statusHint(isSeller),
             ..._actions(context, app, order, isSeller),
           ],
         ),
@@ -292,7 +292,7 @@ class _OrderCard extends StatelessWidget {
     );
   }
 
-  Widget _statusHint(bool isSeller) {
+  List<Widget> _statusHint(bool isSeller) {
     String text;
     switch (order.status) {
       case 'pending_seller':
@@ -327,14 +327,19 @@ class _OrderCard extends StatelessWidget {
       default:
         text = '';
     }
-    return Text(
-      text,
-      style: const TextStyle(
-        fontSize: 12.5,
-        color: AppColors.textMuted,
-        height: 1.6,
-      ),
-    );
+    return text.isEmpty
+        ? [SizedBox.shrink()]
+        : [
+            const SizedBox(height: 8),
+            Text(
+              text,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppColors.textMuted,
+                height: 1.6,
+              ),
+            ),
+          ];
   }
 
   List<Widget> _actions(
@@ -446,8 +451,8 @@ class _OrderCard extends StatelessWidget {
         ),
       );
     } else if (order.status == 'completed') {
-      final rated = isSeller ? order.sellerRated : order.buyerRated;
-      if (!rated) {
+      final rated = isSeller ? order.sellerRatingCount : order.buyerRatingCount;
+      if (rated != 0) {
         buttons.add(
           OutlinedButton.icon(
             onPressed: () => _askRating(context, app),
@@ -546,6 +551,9 @@ class _OrderCard extends StatelessWidget {
         //   ),
         // );
       }
+    }
+    if (buttons.isNotEmpty) {
+      buttons.insert(0, const SizedBox(height: 12));
     }
     return buttons;
   }

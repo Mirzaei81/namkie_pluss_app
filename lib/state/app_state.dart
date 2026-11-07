@@ -18,10 +18,12 @@ class AppState extends ChangeNotifier {
   bool get isBuyer => user?.role == 'buyer';
   bool reqLoaded = false;
   bool mineLoaded = false;
+  bool ticketLoading = false;
 
   List<cat.Category> categories = [];
   List<RecycleRequest> req = [];
   List<RecycleRequest> mine = [];
+  List<Ticket> tickets = [];
 
   Future<void> bootstrap() async {
     await store.init();
@@ -184,10 +186,14 @@ class AppState extends ChangeNotifier {
     required String category,
     required String message,
   }) async {
+    ticketLoading = true;
+    notifyListeners();
     final ticket = await TicketService.instance.createTicket(
       title: subject,
       description: message,
     );
+    ticketLoading = false;
+    tickets.add(ticket);
     notifyListeners();
     return ticket;
   }
@@ -244,6 +250,20 @@ class AppState extends ChangeNotifier {
     if (recycleRequest == null) return;
     mine.add(recycleRequest);
     req.add(recycleRequest);
+    notifyListeners();
+  }
+
+  void addMine(RecycleRequest req) {
+    mine.add(req);
+    notifyListeners();
+  }
+
+  Future<void> loadTickets() async {
+    ticketLoading = true;
+    notifyListeners();
+    final res = await TicketService.instance.getTickets();
+    tickets = res;
+    ticketLoading = false;
     notifyListeners();
   }
 }

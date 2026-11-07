@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:namaki_plus/config/api_config.dart';
 import 'package:namaki_plus/services/api_client.dart';
 import 'package:namaki_plus/services/auth_service.dart';
 import 'package:otp_autofill/otp_autofill.dart';
@@ -9,16 +10,6 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/widgets.dart';
 import 'home_screen.dart';
-
-class SampleStrategy extends OTPStrategy {
-  @override
-  Future<String> listenForCode() {
-    return Future.delayed(
-      const Duration(seconds: 4),
-      () => 'Your code is 54321',
-    );
-  }
-}
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -72,15 +63,15 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       controller =
           OTPTextEditController(
-            codeLength: 5,
+            codeLength: 6,
             onCodeReceive: (code) {
               _codeCtrl.text = code.toString();
               _verifyOtp();
             },
           )..startListenUserConsent((code) {
-            final exp = RegExp(r'(\d{5})');
+            final exp = RegExp(r'(\d{6})');
             return exp.stringMatch(code ?? '') ?? '';
-          }, strategies: [SampleStrategy()]);
+          });
       final r = await AuthService.instance.requestOtp(
         phone: _phoneCtrl.text.trim(),
       );
@@ -246,7 +237,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             size: 20,
                           ),
                           const SizedBox(width: 8),
-                          _ok || _error == null || _error!.isEmpty
+                          _error == null || _error!.isEmpty
                               ? SizedBox.shrink()
                               : Expanded(
                                   child: Text(
@@ -367,6 +358,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 style: const TextStyle(
                   fontWeight: FontWeight.w800,
                   fontSize: 20,
+                  color: AppColors.accentDark,
                   letterSpacing: 3,
                 ),
               ),

@@ -1,3 +1,5 @@
+import 'package:namaki_plus/config/api_config.dart';
+
 class Ticket {
   final String id;
   final String userId;
@@ -29,7 +31,9 @@ class Ticket {
       title: json['title'],
       description: json['description'],
       status: json['status'],
-      totalMessages: json["total_messages"] ?? 0,
+      totalMessages: ApiConfig.isSupabase
+          ? json['total_messages'][0]['count']
+          : json["total_messages"] ?? 0,
       priority: json['priority'] ?? "normal",
       createdAt: DateTime.parse(json['created_at']),
       updatedAt: DateTime.parse(json['updated_at']),

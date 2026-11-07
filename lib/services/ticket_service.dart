@@ -28,6 +28,29 @@ class TicketService {
     return (response["ticket"] as List).map((e) => Ticket.fromJson(e)).toList();
   }
 
+  Future<ChatMessage> send(
+    String requestId,
+    String text, {
+    String? attachmentUrl,
+  }) async {
+    final res = await ApiClient.instance.post(
+      '${ApiConfig.ticketchatRoom}$requestId',
+      body: {
+        'text': text,
+        if (attachmentUrl != null) 'attachment_url': attachmentUrl,
+      },
+    );
+    return ChatMessage(
+      id: (res['id'] ?? '').toString(),
+      requestId: requestId,
+      fromUserId: res['user_id'],
+      text: text ?? '',
+      attachmentUrl: attachmentUrl,
+      isRead: false,
+      createdAt: DateTime.now().toIso8601String(),
+    );
+  }
+
   /// 🟡 Update status / priority
   Future<Ticket> updateTicket({
     required String ticketId,

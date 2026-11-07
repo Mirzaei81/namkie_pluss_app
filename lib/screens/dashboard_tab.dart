@@ -744,6 +744,11 @@ Widget statusPill(String status) {
       color = AppColors.info;
       bg = AppColors.infoSoft;
       break;
+    case 'accepted':
+      label = 'تأیید توسط فروشنده';
+      color = AppColors.info;
+      bg = AppColors.infoSoft;
+      break;
     case 'paid':
       label = 'پرداخت‌شده';
       color = AppColors.teal;

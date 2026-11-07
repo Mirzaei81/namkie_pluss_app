@@ -120,11 +120,7 @@ class _ChatScreenState extends State<ChatScreen> {
     });
     try {
       List<ChatMessage> msgs;
-      if (widget.isTicket) {
-        msgs = await ChatService.instance.ticketHistory(widget.offer.id);
-      } else {
-        msgs = await ChatService.instance.history(widget.offer.id);
-      }
+      msgs = await ChatService.instance.history(widget.offer.id);
       if (!mounted) return;
       setState(() {
         _messages
@@ -177,7 +173,11 @@ class _ChatScreenState extends State<ChatScreen> {
       });
       _scrollToBottom();
       await ChatService.instance.send(widget.offer.id, text);
-      ChatService.instance.typing(widget.offer.id, typing: false);
+      setState(() {
+        _loading = false;
+        _sending = false;
+      });
+      // ChatService.instance.typing(widget.offer.id, typing: false);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(

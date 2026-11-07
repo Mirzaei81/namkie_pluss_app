@@ -326,14 +326,28 @@ class MapService {
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: AppColors.divider),
                         ),
-                        child: Text(
-                          "آدرس  خود را انتخاب کنید",
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 18,
-                            color: Colors.black,
-                          ),
+                        child: RichText(
                           textAlign: TextAlign.center,
+                          text: TextSpan(
+                            children: [
+                              TextSpan(
+                                text: "آدرس خود را انتخاب کنید\n",
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 18,
+                                  color: Colors.black,
+                                ),
+                              ),
+                              TextSpan(
+                                text: "فقط ضربه زدن کافیست",
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w300,
+                                  fontSize: 12,
+                                  color: Colors.black,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),

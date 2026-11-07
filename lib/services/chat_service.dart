@@ -147,14 +147,17 @@ class ChatService {
           if (!completer.isCompleted) completer.complete();
         },
       );
+      await sendRest(requestId, text: text);
+      completer.complete();
+      // TODO: add websocket
       // Fallback timer — if socket doesn't ack within 4s, send via REST.
-      Future.delayed(const Duration(seconds: 4), () async {
-        if (completer.isCompleted) return;
-        try {
-          await sendRest(requestId, text: text);
-        } catch (_) {}
-        if (!completer.isCompleted) completer.complete();
-      });
+      // Future.delayed(const Duration(seconds: 4), () async {
+      //   if (completer.isCompleted) return;
+      //   try {
+      //     await sendRest(requestId, text: text);
+      //   } catch (_) {}
+      //   if (!completer.isCompleted) completer.complete();
+      // });
     } catch (_) {
       await sendRest(requestId, text: text);
       if (!completer.isCompleted) completer.complete();

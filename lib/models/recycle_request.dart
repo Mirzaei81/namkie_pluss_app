@@ -4,6 +4,8 @@
 
 import 'dart:collection';
 
+import 'package:namaki_plus/config/api_config.dart';
+
 class RequestOffer {
   final String id;
   final String requestId;
@@ -13,6 +15,7 @@ class RequestOffer {
   final num? buyerRatingCount;
   final num price;
   final num weight;
+  final String address;
   String? message;
   final String status; // pending|accepted|rejected
   final String? createdAt;
@@ -24,6 +27,7 @@ class RequestOffer {
     this.buyerName,
     this.buyerRating,
     this.buyerRatingCount = 0,
+    required this.address,
     required this.price,
     required this.weight,
     this.message,
@@ -35,11 +39,14 @@ class RequestOffer {
     id: (j['id'] ?? '').toString(),
     requestId: (j['request_id'] ?? '').toString(),
     buyerId: (j['buyer_id'] ?? '').toString(),
-    buyerName: j['buyer_name']?.toString(),
+    buyerName: ApiConfig.isSupabase
+        ? j["buyer"]["name"]
+        : j['buyer_name']?.toString(),
     buyerRating: (j['buyer_rating'] is num) ? j['buyer_rating'] as num : null,
     buyerRatingCount: (j['buyer_rating_count'] is num)
         ? j['buyer_rating'] as num
         : null,
+    address: ApiConfig.isSupabase ? j["address"]["address"] : j["address"],
     price: (j['price'] ?? 0) as num,
     weight: (j['weight'] ?? 0) as num,
     message: j['last_message']?.toString(),
@@ -81,17 +88,29 @@ class RecycleRequestItem {
     required this.total,
   });
   factory RecycleRequestItem.fromJson(Map<String, dynamic> j) =>
-      RecycleRequestItem(
-        categoryId: (j['category_id'] ?? '').toString(),
-        subCategoryId: (j['sub_category_id'] ?? '').toString(),
-        categoryName: (j['name'] ?? '').toString(),
-        subCategoryName: (j['sub_category_name'] ?? '').toString(),
-        categoryIcon: j["icon"] ?? '',
-        quantity: (j['quantity'] ?? 0) as num,
-        unitWeight: double.tryParse(j['unit_weight'] ?? "0") ?? 0 as num,
-        unitPrice: double.tryParse(j['unit_price'] ?? "0") ?? 0 as num,
-        total: (j['total'] ?? 0) as num,
-      );
+      ApiConfig.isSupabase
+      ? RecycleRequestItem(
+          categoryId: (j['categories']['id'] ?? '').toString(),
+          subCategoryId: (j['subcategories']['id'] ?? '').toString(),
+          categoryName: (j['categories']['name'] ?? '').toString(),
+          subCategoryName: (j['subcategories']['name'] ?? '').toString(),
+          categoryIcon: j['categories']["icon"] ?? '',
+          quantity: (j['quantity'] ?? 0) as num,
+          unitWeight: double.tryParse(j['unit_weight'] ?? "0") ?? 0 as num,
+          unitPrice: double.tryParse(j['unit_price'] ?? "0") ?? 0 as num,
+          total: (j['total'] ?? 0) as num,
+        )
+      : RecycleRequestItem(
+          categoryId: (j['category_id'] ?? '').toString(),
+          subCategoryId: (j['sub_category_id'] ?? '').toString(),
+          categoryName: (j['name'] ?? '').toString(),
+          subCategoryName: (j['sub_category_name'] ?? '').toString(),
+          categoryIcon: j["icon"] ?? '',
+          quantity: (j['quantity'] ?? 0) as num,
+          unitWeight: double.tryParse(j['unit_weight'] ?? "0") ?? 0 as num,
+          unitPrice: double.tryParse(j['unit_price'] ?? "0") ?? 0 as num,
+          total: (j['total'] ?? 0) as num,
+        );
   Map<String, dynamic> toJson() => {
     'category_id': categoryId,
     "sub_category_id": subCategoryId,
@@ -142,9 +161,10 @@ class RecycleRequest {
 
   final num? finalWeight;
   Set<String> address;
-  var sellerRated;
-  var buyerRated;
-
+  final num? sellerRatingAverge;
+  final num? sellerRatingCount;
+  final num? buyerRatingAverge;
+  final num? buyerRatingCount;
   RecycleRequest({
     required this.id,
     required this.title,
@@ -172,6 +192,10 @@ class RecycleRequest {
     this.scheduledAt,
     this.createdAt,
     this.completedAt,
+    this.sellerRatingAverge,
+    this.sellerRatingCount,
+    this.buyerRatingAverge,
+    this.buyerRatingCount,
   });
 
   factory RecycleRequest.fromJson(Map<String, dynamic> j) {
@@ -180,10 +204,30 @@ class RecycleRequest {
       id: (j['id'] ?? '').toString(),
       title: (j["title"] ?? '').toString(),
       userId: (j['user_id'] ?? '').toString(),
-      sellerId: j['seller_id']?.toString(),
-      sellerName: j['seller_name']?.toString(),
-      buyerId: j['buyer_id']?.toString(),
-      buyerName: j['buyer_name']?.toString(),
+      sellerId: ApiConfig.isSupabase
+          ? (j["seller"]?["id"] ?? "0").toString()
+          : j['seller_id']?.toString(),
+      sellerName: ApiConfig.isSupabase
+          ? j["seller"]["name"]
+          : j['seller_name']?.toString(),
+      sellerRatingAverge: ApiConfig.isSupabase
+          ? j["seller"]["rating_avg"]
+          : j["buyer_avg"],
+      sellerRatingCount: ApiConfig.isSupabase
+          ? j["seller"]["rating_count"]
+          : j["buyer_count"],
+      buyerRatingAverge: ApiConfig.isSupabase
+          ? (j["buyer"]?["rating_avg"] ?? 0).toDouble()
+          : j["buyer_avg"],
+      buyerRatingCount: ApiConfig.isSupabase
+          ? (j["buyer"]?["rating_count"] ?? 0).toDouble()
+          : j["buyer_count"],
+      buyerId: ApiConfig.isSupabase
+          ? (j["buyer"]?["id"] ?? '').toString()
+          : j['buyer_id']?.toString(),
+      buyerName: ApiConfig.isSupabase
+          ? (j["buyer"]?["name"] ?? "").toString()
+          : j['buyer_name']?.toString(),
       status: (j['status'] ?? 'pending').toString(),
       estimatedWeight: (j['estimated_weight'] is num)
           ? j['estimated_weight'] as num
@@ -194,20 +238,36 @@ class RecycleRequest {
       finalWeight: (j['final_weight'] is num) ? j['final_weight'] as num : null,
       finalPrice: (j['final_price'] is num) ? j['final_price'] as num : null,
       note: j['note']?.toString(),
-      latitude:
-          <double>{(j['latitude'] as num?)?.toDouble() ?? 35.6997}
-              as LinkedHashSet<double>,
-      longitude:
-          <double>{(j['longitude'] as num?)?.toDouble() ?? 51.3372}
-              as LinkedHashSet<double>,
+      latitude: ApiConfig.isSupabase
+          ? LinkedHashSet.from(
+              (j['recycle_requests_address'] as List<dynamic>)
+                  .map((e) => (e['latitude'] as num?)?.toDouble())
+                  .toList(),
+            )
+          : <double>{(j['latitude'] as num?)?.toDouble() ?? 35.6997}
+                as LinkedHashSet<double>,
+      longitude: ApiConfig.isSupabase
+          ? LinkedHashSet.from(
+              (j['recycle_requests_address'] as List<dynamic>)
+                  .map((e) => (e['longitude'] as num?)?.toDouble())
+                  .toList(),
+            )
+          : <double>{(j['longitude'] as num?)?.toDouble() ?? 51.3372}
+                as LinkedHashSet<double>,
       commissionAmount: (j['commission_amount'] is num)
           ? j['commission_amount'] as num
           : null,
-      address: {j['address'] ?? ""},
+      address: ApiConfig.isSupabase
+          ? Set.from(j['recycle_requests_address'].map((e) => e['address']))
+          : {j['address'] ?? ""},
       totalAmount: (j['total_amount'] ?? j["estimated_price"] ?? 0) as num,
       commission: (j['commission'] ?? 0) as num,
       netAmount: (j['net_amount'] ?? 0) as num,
-      items: {},
+      items:
+          ApiConfig.isSupabase &&
+              (j['recycle_requests_items'] as List<dynamic>?) != null
+          ? {RecycleRequestItem.fromJson(j['recycle_requests_items'][0])}
+          : {},
       offers: {},
       photos: rawPhotos.map((e) => e.toString()).toList(),
       scheduledAt: j['scheduled_at']?.toString(),

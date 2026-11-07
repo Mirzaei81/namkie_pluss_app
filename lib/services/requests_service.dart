@@ -3,10 +3,8 @@
 // ============================================================
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui';
 
-import 'package:md5_file_checksum/md5_file_checksum.dart';
-import 'package:namaki_plus/state/app_state.dart';
+import 'package:crypto/crypto.dart';
 
 import '../config/api_config.dart';
 import '../models/recycle_request.dart';
@@ -16,7 +14,7 @@ import 'package:path/path.dart' as path;
 class RequestsService {
   RequestsService._();
   static final RequestsService instance = RequestsService._();
-  final chunkSize = 1024 * 1024;
+  final chunkSize = 1024 * 1024; //1MB
 
   Future<List<RecycleRequest>> list({
     String? status,
@@ -53,7 +51,7 @@ class RequestsService {
       );
     }
     for (var offer in offers) {
-      map_res[offer["request_id"]]!.offers.add(RequestOffer.fromJson(offer));
+      map_res[offer["request_id"]]?.offers.add(RequestOffer.fromJson(offer));
     }
     return map_res.values.toList();
   }
@@ -105,48 +103,42 @@ class RequestsService {
   }
 
   /// Make offer (buyer).
-  Future<RequestOffer> makeOffer(
+  Future<void> makeOffer(
     String requestId, {
     required num price,
     required num weight,
+    required String address,
     String? message,
   }) async {
-    final res = await ApiClient.instance.post(
+    await ApiClient.instance.post(
       '${ApiConfig.requestDetail}$requestId/offer',
       body: {
         'price': price,
         "weight": weight,
+        'address': address,
         if (message != null) 'message': message,
       },
     );
-    return RequestOffer.fromJson(
-      Map<String, dynamic>.from(res['offer'] as Map),
-    );
   }
 
-  Future<String> upload(File file, Function callback) async {
-    final bytes = await file.readAsBytes();
+  Future<void> upload(File file, Function(String) callback) async {
     final fileName = path.basename(file.path);
     final fileSize = await file.length();
 
     // Calculate chunks based on chunk size
-    final _totalChunks = (fileSize / chunkSize).ceil();
-    final hashmd5 = await Md5FileChecksum.getFileChecksum(filePath: file.path);
+    final totalChunks = (fileSize / chunkSize).ceil();
 
-    final res = await ApiClient.instance.upload(
+    await ApiClient.instance.upload(
       ApiConfig.uploadImage,
       query: {
         'fileName': fileName,
-        'totalChunks': _totalChunks,
-        'fileHash': hashmd5,
+        'totalChunks': totalChunks,
         'chunkSize': chunkSize,
         'fileSize': fileSize,
       },
       onSendProgress: callback,
-      body: bytes,
+      body: file.openRead(),
     );
-
-    return res["url"] as String;
   }
 
   Future<void> acceptOffer(String requestId, String offerId) async {
@@ -224,8 +216,12 @@ class RequestsService {
     if (res["offers"]?.toString().isNotEmpty ?? false) {
       for (var e in res["offers"]) {
         final offer = RequestOffer.fromJson(e);
-        print(e["requests_id"]);
         map_res[e["request_id"]]?.offers.add(offer);
+      }
+    }
+    if (res["photos"]?.toString().isNotEmpty ?? false) {
+      for (var e in res["photos"]) {
+        map_res[e["request_id"]]?.photos.add(e['url']);
       }
     }
     if (map_res.values.isEmpty) {
@@ -288,6 +284,15 @@ class RequestsService {
 
   Future<bool> remove(String id) async {
     var res = await ApiClient.instance.delete("${ApiConfig.requestDetail}$id");
+    return res["ok"];
+  }
+
+  Future<bool> removePhoto(String? url) async {
+    if (url == null) return false;
+    var res = await ApiClient.instance.delete(
+      ApiConfig.uploadImage,
+      body: {"url": url},
+    );
     return res["ok"];
   }
 }

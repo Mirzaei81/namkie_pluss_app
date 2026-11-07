@@ -4,6 +4,7 @@
 // ============================================================
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:namaki_plus/services/ticket_service.dart';
 import 'package:provider/provider.dart';
 
 import '../services/chat_service.dart';
@@ -90,21 +91,6 @@ class _ChatScreenState extends State<TicketScreen> {
     _load();
   }
 
-  @override
-  void dispose() {
-    _chatSub?.cancel();
-    _typingSub?.cancel();
-    _readSub?.cancel();
-    _typingDebounce?.cancel();
-    _typingStopTimer?.cancel();
-    try {
-      SocketService.instance.leaveChat(widget.ticketId);
-    } catch (_) {}
-    _ctrl.dispose();
-    _scroll.dispose();
-    super.dispose();
-  }
-
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -131,6 +117,21 @@ class _ChatScreenState extends State<TicketScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    _chatSub?.cancel();
+    _typingSub?.cancel();
+    _readSub?.cancel();
+    _typingDebounce?.cancel();
+    _typingStopTimer?.cancel();
+    try {
+      SocketService.instance.leaveChat(widget.ticketId);
+    } catch (_) {}
+    _ctrl.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
@@ -150,21 +151,11 @@ class _ChatScreenState extends State<TicketScreen> {
     _ctrl.clear();
     try {
       // Optimistic
-      final myId = context.read<AppState>().user?.id ?? '';
-      setState(() {
-        _messages.add(
-          ChatMessage(
-            id: 'tmp_${DateTime.now().millisecondsSinceEpoch}',
-            requestId: widget.ticketId,
-            fromUserId: myId,
-            text: text,
-            createdAt: DateTime.now().toIso8601String(),
-          ),
-        );
-      });
       _scrollToBottom();
-      await ChatService.instance.send(widget.ticketId, text);
-      ChatService.instance.typing(widget.ticketId, typing: false);
+      final message = await TicketService.instance.send(widget.ticketId, text);
+      setState(() {
+        _messages.add(message);
+      });
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(

@@ -24,7 +24,6 @@ class _TicketChatScreenState extends State<TicketChatScreen> {
   final _ctrl = TextEditingController();
   final _scroll = ScrollController();
   final List<ChatMessage> _messages = [];
-  bool _loading = true;
   bool _sending = false;
   String? _error;
 
@@ -52,7 +51,6 @@ class _TicketChatScreenState extends State<TicketChatScreen> {
 
   Future<void> _load() async {
     setState(() {
-      _loading = true;
       _error = null;
     });
     try {
@@ -70,7 +68,6 @@ class _TicketChatScreenState extends State<TicketChatScreen> {
         _messages
           ..clear()
           ..addAll(msgs);
-        _loading = false;
         _chatPull = timer;
       });
       _scrollToBottom();
@@ -79,7 +76,6 @@ class _TicketChatScreenState extends State<TicketChatScreen> {
       if (!mounted) return;
       setState(() {
         _error = e.toString();
-        _loading = false;
       });
     }
   }
@@ -132,7 +128,8 @@ class _TicketChatScreenState extends State<TicketChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final myId = context.watch<AppState>().user?.id ?? '';
+    final appState = context.watch<AppState>();
+    final myId = appState.user?.id ?? '';
     return Scaffold(
       appBar: AppBar(
         title: Column(
@@ -147,7 +144,7 @@ class _TicketChatScreenState extends State<TicketChatScreen> {
       body: Column(
         children: [
           Expanded(
-            child: _loading
+            child: appState.ticketLoading
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null
                 ? Center(child: Text('خطا: $_error'))

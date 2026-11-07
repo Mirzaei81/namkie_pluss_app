@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -13,6 +14,7 @@ import 'package:namaki_plus/models/recycle_request.dart';
 import 'package:namaki_plus/services/api_client.dart';
 import 'package:namaki_plus/services/map_service.dart';
 import 'package:namaki_plus/services/requests_service.dart';
+import 'package:namaki_plus/utils.dart';
 import 'package:namaki_plus/widget/image_picker_widget.dart';
 import 'package:provider/provider.dart';
 
@@ -110,8 +112,9 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
               _lat[idx] = loc.latitude;
               _lng[idx] = loc.longitude;
             } catch (e) {
-              // TODO:check with real phone
-              _address[idx].text = "ادرس برسی شود";
+              if (context.mounted) {
+                _address[idx].text = "ادرس برسی شود";
+              }
               print(e);
             }
           }
@@ -199,7 +202,7 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
       netAmount: double.tryParse(_price.text) ?? 0,
       items: {item},
       offers: {},
-      photos: [],
+      photos: _uploadedFileUrls,
     );
     try {
       app.newRequest(
@@ -219,13 +222,19 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
     if (!mounted) return;
     setState(() {
       _loading = false;
-      _category = null;
-      _subtype = null;
-      _weight.clear();
-      _address.forEach((a) => a.clear());
-      _note.clear();
-      _lat = List.filled(10, 0);
-      _lng = List.filled(10, 0);
+    });
+    setState(() {
+      if (!kDebugMode) {
+        _category = null;
+        _subtype = null;
+        _weight.clear();
+        _address.forEach((a) => a.clear());
+        _note.clear();
+        _lat = List.filled(10, 0);
+        _lng = List.filled(10, 0);
+        _uploadedFileUrls.clear();
+        _images.clear();
+      }
     });
     await Provider.of<AppState>(context, listen: false).loadAllRequests();
     if (!mounted) return;
@@ -239,7 +248,7 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
 
   final ImageProgressController _progressController = ImageProgressController();
   List<String> _uploadedFileUrls = [];
-  List<File> _images = [];
+  List<Either<File, String>> _images = [];
   final ImagePicker _picker = ImagePicker();
   Future<void> _pickImage(int index, OverlayOptions option) async {
     if (option == OverlayOptions.remove) {
@@ -260,24 +269,34 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
         final file = File(image.path);
         setState(() {
           if (option == OverlayOptions.edit) {
-            _images[index] = file;
+            _images[index] = Left(file);
             _progressController.updateProgress(0, index);
           } else {
-            _images.add(file);
+            _images.add(Left(file));
             _progressController.addProgress(0);
           }
         });
         final i = _images.length - 1;
+        final fileSize = await file.length();
         try {
           final url = await RequestsService.instance.upload(file, (prog) {
-            _progressController.updateProgress(prog, i);
+            final data = jsonDecode(prog) as Map<String, dynamic>;
+            if (data.containsKey("url")) {
+              if (option == OverlayOptions.edit) {
+                setState(() => _uploadedFileUrls[index] = data["url"]);
+              } else {
+                setState(() => _uploadedFileUrls.add(data["url"]));
+              }
+            } else {
+              _progressController.updateProgress(
+                data["chunkIndex"] / (data["chunkSize"] / fileSize),
+                i,
+              );
+            }
           });
-          if (option == OverlayOptions.edit) {
-            setState(() => _uploadedFileUrls[index] = url);
-          } else {
-            setState(() => _uploadedFileUrls.add(url));
-          }
-        } catch (e) {
+        } catch (e, st) {
+          debugPrint(e.toString());
+          debugPrint(st.toString());
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               backgroundColor: AppColors.error,
@@ -442,6 +461,7 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
                     images: _images,
                     onUploadMore: _pickImage,
                     controller: _progressController,
+                    editMode: true,
                   ),
                   const SizedBox(height: 20),
                   const SectionHeader(

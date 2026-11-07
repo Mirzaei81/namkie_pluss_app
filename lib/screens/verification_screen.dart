@@ -219,5 +219,9 @@ class _VerificationScreenState extends State<VerificationScreen> {
     );
   }
 
-  static const _label = TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5);
+  static const _label = TextStyle(
+    fontWeight: FontWeight.w700,
+    fontSize: 13.5,
+    color: Colors.black,
+  );
 }

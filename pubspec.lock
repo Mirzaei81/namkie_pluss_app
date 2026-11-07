@@ -82,7 +82,7 @@ packages:
     source: hosted
     version: "0.3.5+2"
   crypto:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: crypto
       sha256: c8ea0233063ba03258fbcf2ca4d6dadfefe14f02fab57702265467a19f27fadf
@@ -581,14 +581,6 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "0.11.1"
-  md5_file_checksum:
-    dependency: "direct main"
-    description:
-      name: md5_file_checksum
-      sha256: "6d9c91087f49d4b7c4678997da720cb8a1a65ecc6be96edd179240923c61e484"
-      url: "https://pub.flutter-io.cn"
-    source: hosted
-    version: "1.2.0"
   meta:
     dependency: transitive
     description:

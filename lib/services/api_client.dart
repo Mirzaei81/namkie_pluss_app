@@ -8,7 +8,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform, SocketException, File;
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/http.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/api_config.dart';
@@ -116,7 +119,7 @@ class ApiClient {
     required Map<String, dynamic> query,
     bool retry = true,
     Map<String, String>? header,
-    Function? onSendProgress,
+    Function(String)? onSendProgress,
     String? url,
   }) => _request(
     'UPLOAD',
@@ -135,7 +138,10 @@ class ApiClient {
   Future<Map<String, dynamic>> patch(String path, {dynamic body}) =>
       _request('PATCH', path, body: body);
 
-  Future<Map<String, dynamic>> delete(String path) => _request('DELETE', path);
+  Future<Map<String, dynamic>> delete(
+    String path, {
+    Map<String, dynamic>? body,
+  }) => _request('DELETE', path, body: body);
 
   Future<Map<String, dynamic>> _request(
     String method,
@@ -146,7 +152,7 @@ class ApiClient {
     String? customUrl,
     int attempt = 0,
     bool retry = true, // shouldn't retry on post req
-    Function? onProgress,
+    Function(String)? onProgress,
   }) async {
     if (!_initialized) await init();
     final url = _uri(path, query, customUrl);
@@ -163,36 +169,49 @@ class ApiClient {
               .timeout(ApiConfig.timeout);
         } else if (method == 'DELETE') {
           res = await client
-              .delete(url, headers: headers)
+              .delete(url, headers: headers, body: jsonEncode(body ?? {}))
               .timeout(ApiConfig.timeout);
         } else if (method == "UPLOAD") {
-          final totalChunks = query!["totalChunks"] as int;
-
+          StreamedResponse? streamResp;
           // Upload each chunk
-          for (int i = 0; i < totalChunks; i++) {
+          var i = 0;
+          var chunkread = 0;
+          await for (List<int> chunk in body) {
             final request = http.MultipartRequest('POST', url);
+            final hash = md5.convert(chunk);
+            final hashmd5 = base64.encode(hash.bytes);
+            chunkread += chunk.length;
 
             // Add chunk metadata
-            request.fields['fileName'] = query["fileName"] as String;
+            request.fields['fileName'] = query!["fileName"] as String;
             request.fields['chunkIndex'] = i.toString();
-            request.fields['totalChunks'] = query["totalChunks"].toString();
-            request.fields['fileHash'] = query["fileHash"] as String;
-            request.fields['chunkSize'] = query["chunkSize"].toString();
+            request.fields['isLastchunk'] = (chunkread == query["fileSize"])
+                .toString();
+            request.fields['chunkHash'] = hashmd5;
+            request.fields['chunkSize'] = chunk.length.toString();
             request.fields['fileSize'] = query["fileSize"].toString();
             request.headers.addAll(headers); // Add chunk as multipart file
             final multipartFile = http.MultipartFile.fromBytes(
               'chunk',
-              body,
-              filename: '${query["fileName"]}.part${query["chunkIndex"]}',
+              chunk,
+              filename: '${query["fileName"]}.part$i',
             );
             request.files.add(multipartFile);
-            final response = await request.send();
-            if (response.statusCode != 200 && response.statusCode != 201) {
+            streamResp = await request.send();
+            debugPrint(streamResp.statusCode.toString());
+            if (streamResp.statusCode != 200 && streamResp.statusCode != 201) {
+              final res = await Response.fromStream(streamResp);
               throw Exception(
-                'Chunk $i failed with status: ${response.statusCode}',
+                'Chunk $i failed with status: ${streamResp.statusCode} ${res.body}',
               );
             }
-            onProgress?.call(query['chunkSize'] * i / query["totalChunks"]);
+            i += 1;
+          }
+          if (streamResp != null) {
+            streamResp.stream.transform(utf8.decoder).listen((chunk) {
+              print(chunk);
+              onProgress?.call(chunk);
+            });
           }
         } else {
           final encoded = body == null

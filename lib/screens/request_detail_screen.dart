@@ -1,14 +1,19 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:namaki_plus/models/recycle_request.dart';
 import 'package:namaki_plus/screens/chat_screen.dart';
 import 'package:namaki_plus/services/map_service.dart';
 import 'package:namaki_plus/services/requests_service.dart';
 import 'package:namaki_plus/utils.dart';
+import 'package:namaki_plus/widget/image_picker_widget.dart';
 import 'package:provider/provider.dart';
 
-import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/widgets.dart';
@@ -31,7 +36,9 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
   bool _loading = true;
 
   RecycleRequest? req = null;
+  final FocusNode _focusNode = FocusNode();
   TextEditingController? _weightController;
+  final ImageProgressController _progressController = ImageProgressController();
 
   final List<double> _lat = List.filled(10, 0);
   final List<double> _lng = List.filled(10, 0);
@@ -104,23 +111,121 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     }
   }
 
+  List<Either<File, String>> _images = [];
+  List<String> _uploadedFileUrls = [];
+  ImagePicker _picker = ImagePicker();
+  Future<void> _pickImage(int index, OverlayOptions option) async {
+    if (option == OverlayOptions.remove) {
+      if (_images[index].isRight) {
+        unawaited(RequestsService.instance.removePhoto(_images[index].right));
+      }
+      setState(() {
+        _images.removeAt(index);
+      });
+      return;
+    }
+    final i = _images.length;
+    try {
+      final XFile? image = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1920,
+        maxHeight: 1080,
+        imageQuality: 85,
+      );
+
+      if (image != null) {
+        final file = File(image.path);
+        setState(() {
+          if (option == OverlayOptions.edit) {
+            _images[index] = Left(file);
+            _progressController.updateProgress(0, index);
+          } else {
+            _images.add(Left(file));
+            _progressController.addProgress(0);
+          }
+        });
+        final fileSize = await file.length();
+        try {
+          await RequestsService.instance.upload(file, (prog) {
+            final data = jsonDecode(prog) as Map<String, dynamic>;
+            if (data.containsKey("url")) {
+              if (option == OverlayOptions.edit) {
+                setState(() => _uploadedFileUrls[index] = "");
+              } else {
+                setState(() => _uploadedFileUrls.add(""));
+              }
+            } else {
+              _progressController.updateProgress(
+                data["chunkIndex"] / (data["chunkSize"] / fileSize),
+                i,
+              );
+            }
+          });
+          final url = "test";
+          if (option == OverlayOptions.edit) {
+            setState(() => _uploadedFileUrls[index] = url);
+          } else {
+            setState(() => _uploadedFileUrls.add(url));
+          }
+        } catch (e, st) {
+          debugPrint(e.toString());
+          debugPrint(st.toString());
+          setState(() {
+            _images.removeAt(i);
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: AppColors.error,
+              content: Text(
+                'خطا در ارسال: $e',
+                style: TextStyle(color: AppColors.errorSoft),
+              ),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      print(e);
+    }
+  }
+
   void _load() async {
     try {
       var request = await RequestsService.instance.get(widget.requestId);
-      if (widget.editMode) {
-        final address = request!.address.toList();
+      final images = _images;
+      final uploadedFileUrls = _uploadedFileUrls;
+
+      for (var p in request!.photos) {
+        images.add(Right(p));
+        _progressController.addProgress(1);
+        uploadedFileUrls.add(p);
+      }
+      setState(() {
+        _images = images;
+        _uploadedFileUrls = uploadedFileUrls;
+      });
+      final address = request.address.toList();
+      if (!Provider.of<AppState>(context, listen: false).isBuyer) {
         setState(() {
           _weightController = TextEditingController(
             text: (request.estimatedWeight ?? 0).toString(),
           );
-          address.asMap().forEach((index, value) {
-            _address[index].text = value;
+          _focusNode.addListener(() {
+            if (_focusNode.hasFocus) {
+              _weightController!.selection = TextSelection(
+                baseOffset: 0,
+                extentOffset: _weightController!.text.length,
+              );
+            }
           });
         });
       }
       setState(() {
         req = request;
         size = req!.address.length;
+        address.asMap().forEach((index, value) {
+          _address[index].text = value;
+        });
       });
     } catch (e, s) {
       print(s);
@@ -132,49 +237,124 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
   }
 
   void _rejectOffer(RequestOffer offer) {
+    var loading = false;
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text(
-          'رد کردن پیشنهاد',
-          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'آیا مطمئنید که درخواست ${offer.buyerName} را رد کنید',
-              style: TextStyle(fontSize: 14, color: Colors.black),
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setStated) => AlertDialog(
+          title: const Text(
+            'رد کردن پیشنهاد',
+            style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'آیا مطمئنید که درخواست ${offer.buyerName} را رد کنید',
+                style: TextStyle(fontSize: 14, color: Colors.black),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text(
+                'انصراف',
+                style: TextStyle(color: AppColors.error),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                if (loading) return;
+                setStated(() => loading = true);
+                await RequestsService.instance.rejectOffer(
+                  widget.requestId,
+                  offer.id,
+                );
+                setState(() {
+                  req?.offers.removeWhere((o) => o.id == offer.id);
+                });
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('با موفقیت درخواست رد شد ✅!'),
+                    backgroundColor: AppColors.success,
+                  ),
+                );
+                Navigator.of(context).pop();
+              },
+              child: loading
+                  ? SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(color: Colors.white),
+                    )
+                  : const Text('ثبت'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text(
-              'انصراف',
-              style: TextStyle(color: AppColors.error),
+      ),
+    );
+  }
+
+  void _acceptOffer(RequestOffer offer) {
+    var loading = false;
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setStated) => AlertDialog(
+          title: const Text(
+            'قبول کردن پیشنهاد',
+            style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'آیا مطمئنید که درخواست ${offer.buyerName} را به قیمت: ${offer.price} وزن: ${offer.weight} در ادرس: ${offer.address} قبول کنید',
+                style: TextStyle(fontSize: 14, color: Colors.black),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text(
+                'انصراف',
+                style: TextStyle(color: AppColors.error),
+              ),
             ),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              await RequestsService.instance.rejectOffer(
-                widget.requestId,
-                offer.id,
-              );
-              req?.offers.remove(offer);
-              if (!mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('با موفقیت درخواست رد شد ✅!'),
-                  backgroundColor: AppColors.success,
-                ),
-              );
-              Navigator.of(context).pop();
-            },
-            child: const Text('ثبت'),
-          ),
-        ],
+            ElevatedButton(
+              onPressed: () async {
+                if (loading) return;
+                setStated(() => loading = true);
+                await RequestsService.instance.acceptOffer(
+                  widget.requestId,
+                  offer.id,
+                );
+                setState(() {
+                  req?.offers.removeWhere((o) => o.id == offer.id);
+                });
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('با موفقیت درخواست قبول شد ✅!'),
+                    backgroundColor: AppColors.success,
+                  ),
+                );
+                _load();
+                Navigator.of(context).pop();
+              },
+              child: loading
+                  ? SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(color: Colors.white),
+                    )
+                  : const Text('ثبت'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -269,6 +449,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                         ? 'کیلوگرم' //{req!.unit == 'kg' ?عدد
                         : '${req?.estimatedWeight ?? 0} کیلوگرم',
                     controller: _weightController,
+                    node: _focusNode,
                   ),
                   const Divider(height: 22),
                   _row(
@@ -360,6 +541,71 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                 ],
               ),
             ),
+            if (req?.status == "accepted") ...[
+              SizedBox(height: 16),
+              AppCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SectionHeader(
+                      title: 'خریدار',
+                      icon: Icons.person_rounded,
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: AppColors.primarySoft,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(
+                            Icons.person_rounded,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                req!.buyerName ?? 'خریدار',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.black,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.star_rounded,
+                                    size: 14,
+                                    color: AppColors.accent,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '${(req?.buyerRatingAverge ?? 0).toStringAsFixed(1)} (${faNum('${req?.buyerRatingCount ?? 0}')} نظر)',
+                                    style: const TextStyle(
+                                      color: AppColors.textMuted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             AppCard(
               child: Column(
@@ -370,10 +616,8 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                     icon: Icons.location_on_rounded,
                   ),
                   const SizedBox(height: 12),
-                  ...req?.address
-                          .mapIndexed((i, value) => _locationCard(i, value))
-                          .toList() ??
-                      [],
+                  for (int i = 0; i < size; i++)
+                    _locationCard(i, _address[i].text),
                   SizedBox(height: 12),
                   widget.editMode
                       ? ElevatedButton(
@@ -410,7 +654,19 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
               ),
             ),
             const SizedBox(height: 4),
-            req?.offers.isEmpty ?? true
+            (!widget.editMode && _images.isEmpty)
+                ? SizedBox.shrink()
+                : ImageUploadWidget(
+                    images: _images,
+                    onUploadMore: (i, m) {
+                      widget.editMode ? _pickImage(i, m) : {};
+                    },
+                    controller: _progressController,
+                    editMode: widget.editMode,
+                  ),
+
+            const SizedBox(height: 4),
+            (req?.offers.isEmpty ?? true) || (req?.status != "open")
                 ? SizedBox.shrink()
                 : AppCard(
                     child: Column(
@@ -441,6 +697,17 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                 icon: Icons.shopping_cart_checkout_rounded,
                 onPressed: () => _placeOffer(context, app, req!),
               )
+            else if (isBuyer && req?.status == "accepted")
+              GradientButton(
+                label: 'پرداخت',
+                icon: Icons.shopping_cart_checkout_rounded,
+                onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text("پیاده سازی نشده است"),
+                    backgroundColor: AppColors.error,
+                  ),
+                ),
+              )
             else if (isBuyer && req!.status != 'open')
               _infoBox('این درخواست در حال حاضر در دسترس نیست.')
             else if (isOwner)
@@ -463,6 +730,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
   ) async {
     var price = req.estimatedPrice;
     var weight = req.estimatedWeight;
+    var address = req.address.first;
     final controller = TextEditingController();
     final confirm = await showDialog<bool>(
       context: context,
@@ -594,6 +862,40 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                         style: TextStyle(color: Colors.black),
                       ),
                       SizedBox(height: 12),
+                      DropdownButton<String>(
+                        value: address,
+                        hint: Text('ادرس مورد نظر'),
+                        isExpanded: true, // Takes full width
+                        icon: Icon(Icons.arrow_drop_down),
+                        elevation: 16,
+                        style: TextStyle(color: Colors.black, fontSize: 16),
+                        onChanged: (String? newValue) {
+                          setStatem(() {
+                            address = newValue ?? req.address.first;
+                          });
+                        },
+                        items: req.address.map<DropdownMenuItem<String>>((
+                          String value,
+                        ) {
+                          return DropdownMenuItem<String>(
+                            value: value,
+                            child: Text(value),
+                          );
+                        }).toList(),
+                        selectedItemBuilder: (context) =>
+                            req.address.map<Widget>((String value) {
+                              return Container(
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  value,
+                                  maxLines: 1, // Only selected item has 2 lines
+                                  overflow: TextOverflow.ellipsis,
+                                  softWrap: true,
+                                ),
+                              );
+                            }).toList(),
+                      ),
+                      SizedBox(height: 12),
                       // Warning message
                       Container(
                         padding: const EdgeInsets.all(12),
@@ -648,8 +950,10 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
       req.id,
       price: price ?? req.estimatedPrice ?? 0,
       weight: weight ?? req.estimatedWeight ?? 0,
+      address: address,
       message: controller.text,
     );
+    _load();
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -657,7 +961,6 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
         backgroundColor: AppColors.success,
       ),
     );
-    Navigator.of(context).pop();
   }
 
   Widget _row(
@@ -666,6 +969,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     String value, {
     bool highlight = false,
     TextEditingController? controller,
+    FocusNode? node,
   }) {
     return Row(
       children: [
@@ -673,7 +977,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
         const SizedBox(width: 10),
         Text(label, style: const TextStyle(color: AppColors.textMuted)),
         const Spacer(),
-        controller != null
+        widget.editMode && controller != null
             ? Row(
                 children: [
                   SizedBox(
@@ -681,7 +985,9 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                     height: 32,
                     child: TextField(
                       controller: controller,
+                      focusNode: node,
                       keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
                       decoration: InputDecoration(
                         contentPadding: EdgeInsets.zero,
                         border: OutlineInputBorder(),
@@ -849,6 +1155,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
   }
 
   Widget _offerCard(RequestOffer offer, bool addDivider) {
+    bool isBuyer = context.read<AppState>().isBuyer;
     return Column(
       children: [
         Row(
@@ -933,11 +1240,32 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
           ],
         ),
         SizedBox(height: 12),
+
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.start,
+          children: [
+            Icon(Icons.location_on_rounded, size: 12),
+            Expanded(
+              child: Text(
+                offer.address,
+                softWrap: true,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  height: 1.7,
+                  color: Colors.black,
+                ),
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: 12),
         Row(
           children: [
             Text(
-              offer.message ?? 'همین حالا با خریدار صحبت کن',
-              style: TextStyle(color: AppColors.textLight),
+              offer.message ??
+                  'همین حالا با ${isBuyer ? "فروشنده" : "خریدار"} صحبت کن',
+              style: TextStyle(fontSize: 12, color: AppColors.textLight),
             ),
             Spacer(),
             GestureDetector(
@@ -961,6 +1289,38 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
             ),
             SizedBox(width: 4),
             GestureDetector(
+              onTap: () => makeTicket(
+                context,
+                onSuccess: (ticket) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'تیکت با موفقیت به شماره ${ticket.id} ثبت شد ✅',
+                      ),
+                      backgroundColor: AppColors.success,
+                    ),
+                  );
+                },
+                reportOnly: true,
+                initalsubject:
+                    'گزارش کاربر ${isBuyer ? req!.sellerName : offer.buyerName}',
+              ),
+              child: Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: AppColors.warningSoft,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: const Icon(
+                  Icons.report,
+                  color: AppColors.warning,
+                  size: 18,
+                ),
+              ),
+            ),
+            SizedBox(width: 4),
+            GestureDetector(
               onTap: () => _rejectOffer(offer),
               child: Container(
                 width: 32,
@@ -978,6 +1338,21 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
             ),
           ],
         ),
+        isBuyer
+            ? SizedBox.shrink()
+            : GestureDetector(
+                onTap: () => _acceptOffer(offer),
+                child: Container(
+                  margin: EdgeInsets.symmetric(vertical: 12),
+                  padding: EdgeInsets.all(6),
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: AppColors.primary,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Center(child: const Text("قبول کردن درخواست")),
+                ),
+              ),
         if (addDivider) Divider(height: 22),
       ],
     );
@@ -999,7 +1374,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('درخواست جمع‌آوری با ویرایش ثبت شد ✅'),
+          content: Text('درخواست جمع‌آوری  ویرایش  شد ✅'),
           backgroundColor: AppColors.success,
         ),
       );

@@ -28,7 +28,7 @@ class MarketScreen extends StatefulWidget {
 
 class _MarketScreenState extends State<MarketScreen> {
   String _filter = 'all';
-  LatLng loc = LatLng(35, 35);
+  LatLng loc = LatLng(35.6997, 51.3372);
   List<Marker> _markers = [];
   String? path;
   bool _loading = true;
@@ -47,6 +47,9 @@ class _MarketScreenState extends State<MarketScreen> {
       List<Marker> markers = [];
       var currentLoc = await MapService.instance.getCurrentLocation();
       path = await MapService.instance.getCachePath();
+      print(
+        '==================\ncurrent loc is $currentLoc\n==================',
+      );
       final lat = currentLoc.$1.latitude;
       final lng = currentLoc.$1.longitude;
       list = await RequestsService.instance.nearby(lat, lng);
@@ -97,6 +100,7 @@ class _MarketScreenState extends State<MarketScreen> {
       }
       setState(() {
         _markers = markers;
+        loc = currentLoc.$1;
         _loading = false;
       });
     } on ApiException catch (e, stacktrace) {
@@ -144,7 +148,7 @@ class _MarketScreenState extends State<MarketScreen> {
       appBar: AppBar(
         title: const Text('بازار درخواست‌های جمع‌آوری'),
         automaticallyImplyLeading: true,
-        leading: _filter == 'all'
+        leading: _filter != 'all'
             ? GestureDetector(
                 onTap: () => setState(() {
                   _filter = 'all';
@@ -215,47 +219,117 @@ class _MarketScreenState extends State<MarketScreen> {
               child: CircularProgressIndicator(),
             ),
           )
-        : _markers.isEmpty
-        ? const Center(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Column(
-                children: [
-                  Icon(
-                    Icons.wrong_location,
-                    color: AppColors.textMuted,
-                    size: 32,
-                  ),
-                  Text(
-                    "هیچ محصولی یافت نشد",
-                    style: TextStyle(color: Colors.black),
-                  ),
-                ],
-              ),
-            ),
-          )
-        : FlutterMap(
-            options: MapOptions(
-              initialCenter: loc,
-              initialZoom: 14.0,
-              cameraConstraint: CameraConstraint.contain(bounds: bounds),
-            ),
-            children: [
-              TileLayer(
-                urlTemplate:
-                    "https://map.ir/shiveh/xyz/1.0.0/Shiveh:Shiveh@EPSG:3857@png/{z}/{x}/{y}.png"
-                    "?x-api-key=eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2In0.eyJhdWQiOiI0MDc1NyIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2IiwiaWF0IjoxNzgxNTUxOTk2LCJuYmYiOjE3ODE1NTE5OTYsImV4cCI6MTc4Mzc5ODM5Niwic3ViIjoiIiwic2NvcGVzIjpbImJhc2ljIl19.CXA2EzjYbY90Maqxawn1yoWi9lw4--Hm3ifoVM1c8MvfFdC7HHzYBCy25r_5apQjdDErePp7PLybWcPRTQcgMSXPsv_oxjSMdBOccX0ukriS9AyUA908fxOgZlSWX1QPbrsBQxm8HFfRjECNQECTj124bhB3sdpOufhfdMUbN2unrb7t1-Rkivrte3EKTbs4QCR-T5TYzE7klNdkYV4N9OTkihhMnL_mtHFBryAh8ldfbDYKskYLaHnERKI3U7cIt45RjLKaX1S_1X70bPd4vtGTLbCks4qgn-fLzHt-p3qIQrAqgsfcrx4oJGmFqrgGBKW-4ngLraMdytidaPZWKQ",
-                tileProvider: CachedTileProvider(
-                  // maxStale keeps the tile cached for the given Duration and
-                  // tries to revalidate the next time it gets requested maxStale: const Duration(days: 30),
-                  store: HiveCacheStore(path, hiveBoxName: 'HiveCacheStore'),
-                ),
+        : RefreshIndicator(
+            color: AppColors.primary,
+            onRefresh: () async {
+              print(
+                '==================\ncurrent loc is $loc\n==================',
+              );
+              final list = await RequestsService.instance.nearby(
+                loc.latitude,
+                loc.longitude,
+              );
+              final markers = List<Marker>.empty(growable: true);
+              for (var req in list) {
+                for (int i = 0; i < req.address.length; i++) {
+                  markers.add(
+                    Marker(
+                      point: LatLng(
+                        req.latitude.elementAtOrNull(i) ?? loc.latitude,
+                        req.longitude.elementAtOrNull(i) ?? loc.longitude,
+                      ),
+                      width: 40,
+                      height: 40,
+                      child: GestureDetector(
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  RequestDetailScreen(requestId: req.id),
+                            ),
+                          );
+                        },
+                        child: CustomPaint(
+                          painter: PinPainter(),
+                          child: Container(
+                            padding: EdgeInsets.only(
+                              bottom: 0,
+                            ), // Space for the "pointy" part
+                            alignment: Alignment.center,
+                            child: Text(
+                              req.items.first.categoryIcon,
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.notoColorEmoji(
+                                fontSize: 24,
+                              ), // Adjusted slightly for fit
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }
+              }
+              setState(() {
+                _markers = markers;
+              });
+            },
+            child: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: _markers.isEmpty
+                      ? const Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Column(
+                              children: [
+                                Icon(
+                                  Icons.wrong_location,
+                                  color: AppColors.textMuted,
+                                  size: 32,
+                                ),
+                                Text(
+                                  "هیچ محصولی یافت نشد",
+                                  style: TextStyle(color: Colors.black),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : SizedBox(
+                          height: MediaQuery.of(context).size.height,
+                          child: FlutterMap(
+                            options: MapOptions(
+                              initialCenter: loc,
+                              initialZoom: 14.0,
+                              cameraConstraint: CameraConstraint.contain(
+                                bounds: bounds,
+                              ),
+                            ),
+                            children: [
+                              TileLayer(
+                                urlTemplate:
+                                    "https://map.ir/shiveh/xyz/1.0.0/Shiveh:Shiveh@EPSG:3857@png/{z}/{x}/{y}.png"
+                                    "?x-api-key=eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2In0.eyJhdWQiOiI0MDc1NyIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2IiwiaWF0IjoxNzgxNTUxOTk2LCJuYmYiOjE3ODE1NTE5OTYsImV4cCI6MTc4Mzc5ODM5Niwic3ViIjoiIiwic2NvcGVzIjpbImJhc2ljIl19.CXA2EzjYbY90Maqxawn1yoWi9lw4--Hm3ifoVM1c8MvfFdC7HHzYBCy25r_5apQjdDErePp7PLybWcPRTQcgMSXPsv_oxjSMdBOccX0ukriS9AyUA908fxOgZlSWX1QPbrsBQxm8HFfRjECNQECTj124bhB3sdpOufhfdMUbN2unrb7t1-Rkivrte3EKTbs4QCR-T5TYzE7klNdkYV4N9OTkihhMnL_mtHFBryAh8ldfbDYKskYLaHnERKI3U7cIt45RjLKaX1S_1X70bPd4vtGTLbCks4qgn-fLzHt-p3qIQrAqgsfcrx4oJGmFqrgGBKW-4ngLraMdytidaPZWKQ",
+                                tileProvider: CachedTileProvider(
+                                  // maxStale keeps the tile cached for the given Duration and
+                                  // tries to revalidate the next time it gets requested maxStale: const Duration(days: 30),
+                                  store: HiveCacheStore(
+                                    path,
+                                    hiveBoxName: 'HiveCacheStore',
+                                  ),
+                                ),
 
-                errorTileCallback: (tile, error, stackTrace) =>
-                    print("$tile , $error,$stackTrace"),
-              ),
-              MarkerLayer(markers: _markers),
-            ],
+                                errorTileCallback: (tile, error, stackTrace) =>
+                                    print("$tile , $error,$stackTrace"),
+                              ),
+                              MarkerLayer(markers: _markers),
+                            ],
+                          ),
+                        ),
+                ),
+              ],
+            ),
           );
   }
 

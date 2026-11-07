@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:namaki_plus/models/ticket.dart';
 import 'package:namaki_plus/screens/ticket_screen..dart';
 import 'package:namaki_plus/services/ticket_service.dart';
+import 'package:namaki_plus/utils.dart';
 import 'package:provider/provider.dart';
 
 import '../state/app_state.dart';
@@ -13,30 +14,14 @@ class SupportScreen extends StatefulWidget {
 
   @override
   State<SupportScreen> createState() => _SupportScreenState();
-
-  static const _label = TextStyle(
-    fontWeight: FontWeight.w700,
-    fontSize: 13,
-    color: Colors.black,
-  );
 }
 
 class _SupportScreenState extends State<SupportScreen> {
-  List<Ticket> tickets = [];
-  bool _loading = false;
   @override
   void initState() {
-    _load();
     super.initState();
-  }
-
-  void _load() async {
-    setState(() {
-      _loading = true;
-    });
-    tickets = await TicketService.instance.getTickets();
-    setState(() {
-      _loading = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<AppState>().loadTickets();
     });
   }
 
@@ -50,7 +35,7 @@ class _SupportScreenState extends State<SupportScreen> {
         automaticallyImplyLeading: false,
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _newTicket(context, app),
+        onPressed: () => _newTicket(),
         backgroundColor: AppColors.primary,
         icon: const Icon(Icons.add_rounded, color: Colors.white),
         label: const Text(
@@ -58,160 +43,38 @@ class _SupportScreenState extends State<SupportScreen> {
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
         ),
       ),
-      body: _loading
-          ? Center(child: CircularProgressIndicator())
-          : tickets.isEmpty
-          ? EmptyState(
-              icon: Icons.support_agent_rounded,
-              title: 'تیکتی ندارید',
-              subtitle: 'برای ارتباط با پشتیبانی، تیکت جدید ثبت کنید.',
-              action: SizedBox(
-                width: 200,
-                child: GradientButton(
-                  label: 'ثبت تیکت',
-                  icon: Icons.add_rounded,
-                  onPressed: () => _newTicket(context, app),
+      body: RefreshIndicator(
+        color: AppColors.primary,
+        onRefresh: () async => app.loadTickets(),
+        child: app.ticketLoading
+            ? Center(child: CircularProgressIndicator())
+            : app.tickets.isEmpty
+            ? EmptyState(
+                icon: Icons.support_agent_rounded,
+                title: 'تیکتی ندارید',
+                subtitle: 'برای ارتباط با پشتیبانی، تیکت جدید ثبت کنید.',
+                action: SizedBox(
+                  width: 200,
+                  child: GradientButton(
+                    label: 'ثبت تیکت',
+                    icon: Icons.add_rounded,
+                    onPressed: () => _newTicket(),
+                  ),
                 ),
+              )
+            : ListView.builder(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
+                itemCount: app.tickets.length,
+                itemBuilder: (context, i) =>
+                    _TicketCard(ticket: app.tickets[i]),
               ),
-            )
-          : ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
-              itemCount: tickets.length,
-              itemBuilder: (context, i) => _TicketCard(ticket: tickets[i]),
-            ),
+      ),
     );
   }
 
-  void _newTicket(BuildContext context, AppState app) {
-    final subject = TextEditingController();
-    final message = TextEditingController();
-    String category = 'other';
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSt) => Padding(
-          padding: EdgeInsets.only(
-            left: 20,
-            right: 20,
-            top: 20,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 44,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppColors.divider,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 2),
-              const Text(
-                'تیکت جدید',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 16),
-              const Text('موضوع', style: SupportScreen._label),
-              const SizedBox(height: 8),
-              TextField(
-                controller: subject,
-                style: const TextStyle(
-                  fontSize: 18,
-                  color: Colors.black,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.5,
-                ),
-                decoration: const InputDecoration(hintText: 'موضوع تیکت'),
-              ),
-              const SizedBox(height: 14),
-              const Text('دسته‌بندی', style: SupportScreen._label),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  _catChip(
-                    'payment',
-                    'پرداخت',
-                    category,
-                    (v) => setSt(() => category = v),
-                  ),
-                  _catChip(
-                    'order',
-                    'سفارش',
-                    category,
-                    (v) => setSt(() => category = v),
-                  ),
-                  _catChip(
-                    'account',
-                    'حساب کاربری',
-                    category,
-                    (v) => setSt(() => category = v),
-                  ),
-                  _catChip(
-                    'other',
-                    'سایر',
-                    category,
-                    (v) => setSt(() => category = v),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              const Text('پیام', style: SupportScreen._label),
-              const SizedBox(height: 8),
-              TextField(
-                controller: message,
-                maxLines: 4,
-                style: const TextStyle(
-                  fontSize: 18,
-                  color: Colors.black,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.5,
-                ),
-                decoration: const InputDecoration(
-                  hintText: 'شرح کامل مشکل یا سوال شما...',
-                ),
-              ),
-              const SizedBox(height: 20),
-              GradientButton(
-                label: 'ارسال تیکت',
-                icon: Icons.send_rounded,
-                onPressed: () async {
-                  if (subject.text.trim().length < 3 ||
-                      message.text.trim().length < 5) {
-                    return;
-                  }
-                  Navigator.pop(ctx);
-                  final ticket = await app.createTicket(
-                    subject: subject.text.trim(),
-                    category: category,
-                    message: message.text.trim(),
-                  );
-                  tickets.add(ticket);
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('تیکت با موفقیت ثبت شد ✅'),
-                      backgroundColor: AppColors.success,
-                    ),
-                  );
-                  _load();
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+  void _newTicket() {
+    final state = context.read<AppState>();
+    makeTicket(context);
   }
 
   Widget _catChip(

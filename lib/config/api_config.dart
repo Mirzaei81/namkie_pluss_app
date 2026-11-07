@@ -9,13 +9,15 @@ class ApiConfig {
   /// Base URL of REST API (no trailing slash)
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://localhost:4000',
+    defaultValue: 'https://namakiplus.ir',
+    // 10.0.2.2:3000
   );
+  static const isSupabase = false;
 
   /// Base URL for Socket.IO connection
   static const String wsUrl = String.fromEnvironment(
     'WS_URL',
-    defaultValue: 'http://localhost:4000',
+    defaultValue: 'http://localhost:1234',
   );
 
   /// HTTP request timeout
