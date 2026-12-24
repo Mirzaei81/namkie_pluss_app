@@ -1,0 +1,1 @@
+ /home/mirza/Projects/namaki_plus_app_source/.dart_tool/flutter_build/d171758d0d3b31a88d08057331c026e4/native_assets.json: 

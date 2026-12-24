@@ -103,7 +103,6 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
           setState(() {
             _locked[idx] = false;
           });
-          print(loc);
           if (loc != null) {
             _address[idx].text = "در حال دریافت آدرس";
             try {

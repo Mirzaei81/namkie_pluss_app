@@ -58,7 +58,7 @@ class ProfileScreen extends StatelessWidget {
                   icon: Icons.account_balance_wallet_rounded,
                   color: AppColors.accentDark,
                   title: 'کیف‌پول و تراکنش‌ها',
-                  subtitle: '${formatPrice(user.walletBalance)} ریال',
+                  subtitle: '${formatPrice(app.balance)} ریال',
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const WalletScreen()),
                   ),
@@ -265,9 +265,10 @@ class ProfileScreen extends StatelessWidget {
                       textBaseline: TextBaseline.alphabetic,
                       children: [
                         Text(
-                          formatPrice(user.walletBalance),
+                          formatPrice(app.balance),
                           style: const TextStyle(
                             fontSize: 22,
+                            color: Colors.black,
                             fontWeight: FontWeight.w800,
                           ),
                         ),

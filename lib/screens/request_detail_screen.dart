@@ -1,18 +1,23 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:namaki_plus/config/api_config.dart';
 import 'package:namaki_plus/models/recycle_request.dart';
 import 'package:namaki_plus/screens/chat_screen.dart';
+import 'package:namaki_plus/services/api_client.dart';
 import 'package:namaki_plus/services/map_service.dart';
 import 'package:namaki_plus/services/requests_service.dart';
+import 'package:namaki_plus/services/seen_offers_service.dart';
 import 'package:namaki_plus/utils.dart';
 import 'package:namaki_plus/widget/image_picker_widget.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -32,8 +37,12 @@ class RequestDetailScreen extends StatefulWidget {
   State<RequestDetailScreen> createState() => _RequestDetailScreenState();
 }
 
+enum _PaymentMethod { direct, wallet }
+
 class _RequestDetailScreenState extends State<RequestDetailScreen> {
   bool _loading = true;
+  bool _paying = false;
+  bool _completing = false;
 
   RecycleRequest? req = null;
   final FocusNode _focusNode = FocusNode();
@@ -189,17 +198,46 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     }
   }
 
-  void _load() async {
+  Future<void> _load() async {
     try {
       var request = await RequestsService.instance.get(widget.requestId);
-      final images = _images;
-      final uploadedFileUrls = _uploadedFileUrls;
-
-      for (var p in request!.photos) {
-        images.add(Right(p));
-        _progressController.addProgress(1);
-        uploadedFileUrls.add(p);
+      if (!mounted) return;
+      if (request != null && request.offers.isNotEmpty) {
+        await SeenOffersService.instance.markOffersSeen(
+          request.id,
+          request.offers.map((o) => o.id),
+        );
       }
+      if (!mounted) return;
+      print(request?.toJson());
+      // Keep unsaved local images/progress while rebuilding server photos
+      // from scratch, so reloading does not duplicate the photo list.
+      final pendingImages = <Either<File, String>>[];
+      final pendingUrls = <String>[];
+      final pendingProgress = <double>[];
+      final currentProgress = _progressController.progress.value;
+      for (var i = 0; i < _images.length; i++) {
+        if (_images[i].isLeft) {
+          pendingImages.add(_images[i]);
+          if (i < _uploadedFileUrls.length) {
+            pendingUrls.add(_uploadedFileUrls[i]);
+          }
+          pendingProgress.add(
+            i < currentProgress.length ? currentProgress[i] : 0,
+          );
+        }
+      }
+
+      final photos = request!.photos.toSet().toList();
+      final images = <Either<File, String>>[
+        ...photos.map<Either<File, String>>((p) => Right(p)),
+        ...pendingImages,
+      ];
+      final uploadedFileUrls = <String>[...photos, ...pendingUrls];
+      _progressController.progress.value = <double>[
+        ...List<double>.filled(photos.length, 1),
+        ...pendingProgress,
+      ];
       setState(() {
         _images = images;
         _uploadedFileUrls = uploadedFileUrls;
@@ -231,9 +269,11 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
       print(s);
       print(e);
     }
-    setState(() {
-      _loading = false;
-    });
+    if (mounted) {
+      setState(() {
+        _loading = false;
+      });
+    }
   }
 
   void _rejectOffer(RequestOffer offer) {
@@ -359,6 +399,414 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     );
   }
 
+  Future<void> _complete() async {
+    if (_completing) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'تکمیل درخواست',
+          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+        ),
+        content: const Text(
+          'آیا مطمئنید که محصول را دریافت کرده‌اید؟ پس از تأیید، درخواست تکمیل شده و مبلغ به فروشنده پرداخت می‌شود.',
+          style: TextStyle(fontSize: 14, color: Colors.black, height: 1.7),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text(
+              'انصراف',
+              style: TextStyle(color: AppColors.error),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('تأیید'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _completing) return;
+
+    setState(() => _completing = true);
+    try {
+      await RequestsService.instance.complete(widget.requestId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('درخواست با موفقیت تکمیل شد ✅'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+      await _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message), backgroundColor: AppColors.error),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('خطا در تکمیل درخواست: $e'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _completing = false);
+      }
+    }
+  }
+
+  Future<void> _startPayment(AppState app) async {
+    final current = req;
+    if (current == null || _paying) return;
+
+    RequestOffer? acceptedOffer;
+    for (final o in current.offers) {
+      if (o.status == 'accepted') {
+        acceptedOffer = o;
+        break;
+      }
+    }
+    acceptedOffer ??= current.offers.isNotEmpty ? current.offers.first : null;
+
+    if (acceptedOffer == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('پیشنهاد پذیرفته‌شده‌ای برای این درخواست یافت نشد'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+
+    final price = acceptedOffer.price > 0
+        ? acceptedOffer.price
+        : (current.estimatedPrice ?? current.finalPrice ?? 0);
+    if (price <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('مبلغ پرداخت معتبر نیست'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+
+    if (!app.walletLoaded) {
+      await app.loadWallet();
+    }
+    if (!mounted) return;
+
+    final method = await showDialog<_PaymentMethod>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'روش پرداخت',
+          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'مبلغ قابل پرداخت: ${formatPrice(price)} ریال',
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: AppColors.primaryDark,
+              ),
+            ),
+            const SizedBox(height: 12),
+            _paymentOption(
+              icon: Icons.credit_card_rounded,
+              title: 'پرداخت مستقیم',
+              subtitle: 'پرداخت کامل مبلغ از طریق درگاه بانکی',
+              onTap: () => Navigator.pop(ctx, _PaymentMethod.direct),
+            ),
+            const SizedBox(height: 8),
+            _paymentOption(
+              icon: Icons.account_balance_wallet_rounded,
+              title: 'پرداخت از کیف پول',
+              subtitle: 'موجودی کیف پول: ${formatPrice(app.balance)} ریال',
+              onTap: () => Navigator.pop(ctx, _PaymentMethod.wallet),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text(
+              'انصراف',
+              style: TextStyle(color: AppColors.error),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (method == null || !mounted) return;
+
+    if (method == _PaymentMethod.direct) {
+      await _purchase(acceptedOffer.id, useWallet: false);
+      return;
+    }
+
+    final walletBalance = app.balance;
+    if (walletBalance >= price) {
+      final confirmed = await _confirmWalletFullPayment(price, walletBalance);
+      if (confirmed != true || !mounted) return;
+      await _purchase(acceptedOffer.id, useWallet: true);
+    } else {
+      final offset = price - walletBalance;
+      final confirmed = await _confirmWalletOffsetPayment(
+        price: price,
+        walletBalance: walletBalance,
+        offset: offset,
+      );
+      if (confirmed != true || !mounted) return;
+      await _purchase(acceptedOffer.id, useWallet: true);
+    }
+  }
+
+  Widget _paymentOption({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          border: Border.all(color: AppColors.divider),
+          borderRadius: BorderRadius.circular(AppRadius.md),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: AppColors.primarySoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: AppColors.primary, size: 22),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                      color: Colors.black,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<bool?> _confirmWalletFullPayment(num price, num balance) {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'پرداخت از کیف پول',
+          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+        ),
+        content: Text(
+          'مبلغ ${formatPrice(price)} ریال از موجودی کیف پول شما (${formatPrice(balance)} ریال) کسر می‌شود. آیا تأیید می‌کنید؟',
+          style: const TextStyle(
+            fontSize: 14,
+            color: Colors.black,
+            height: 1.7,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text(
+              'انصراف',
+              style: TextStyle(color: AppColors.error),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('تأیید و پرداخت'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool?> _confirmWalletOffsetPayment({
+    required num price,
+    required num walletBalance,
+    required num offset,
+  }) {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text(
+          'کسری موجودی کیف پول',
+          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _paymentSummaryRow('مبلغ کل', '${formatPrice(price)} ریال'),
+            const SizedBox(height: 8),
+            _paymentSummaryRow(
+              'موجودی کیف پول',
+              '${formatPrice(walletBalance)} ریال',
+            ),
+            const Divider(height: 20),
+            _paymentSummaryRow(
+              'مبلغ قابل پرداخت از درگاه',
+              '${formatPrice(offset)} ریال',
+              highlight: true,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'موجودی کیف پول برای پرداخت کامل کافی نیست. مبلغ ${formatPrice(walletBalance)} ریال از کیف پول شما و مابقی به مبلغ ${formatPrice(offset)} ریال از طریق درگاه بانکی پرداخت می‌شود. آیا تأیید می‌کنید؟',
+              style: const TextStyle(
+                fontSize: 13,
+                color: Colors.black,
+                height: 1.7,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text(
+              'انصراف',
+              style: TextStyle(color: AppColors.error),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('تأیید و ادامه'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _paymentSummaryRow(
+    String label,
+    String value, {
+    bool highlight = false,
+  }) {
+    return Row(
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: AppColors.textMuted, fontSize: 13),
+        ),
+        const Spacer(),
+        Text(
+          value,
+          style: TextStyle(
+            fontWeight: highlight ? FontWeight.w800 : FontWeight.w600,
+            fontSize: highlight ? 14 : 13,
+            color: highlight ? AppColors.primaryDark : Colors.black,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _purchase(String offerId, {required bool useWallet}) async {
+    if (_paying) return;
+    setState(() => _paying = true);
+    try {
+      final result = await RequestsService.instance.purchase(
+        widget.requestId,
+        offerId: offerId,
+        useWallet: useWallet,
+        description: useWallet
+            ? "شارژ کیف پول"
+            : "پرداخت مستقیم برای ${req!.sellerName}-${req!.items.first.categoryName} (${req!.offers.first.price} تومان)",
+      );
+      if (!mounted) return;
+
+      if (result.hasPayUrl) {
+        final launched = await launchUrl(
+          Uri.parse(result.payUrl!),
+          mode: LaunchMode.externalApplication,
+        );
+        if (!mounted) return;
+        if (!launched) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('خطا در باز کردن درگاه پرداخت: ${result.payUrl}'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('در حال انتقال به درگاه پرداخت...'),
+              backgroundColor: AppColors.info,
+            ),
+          );
+        }
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('پرداخت از کیف پول با موفقیت انجام شد ✅'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      }
+
+      final app = context.read<AppState>();
+      await app.loadWallet();
+      await _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message), backgroundColor: AppColors.error),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('خطا در انجام پرداخت: $e'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _paying = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
@@ -378,6 +826,9 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     final isOwner = app.user?.id == req!.sellerId;
     final canBuy = isBuyer && req!.status == 'open';
     final seller = app.store.userById(req!.sellerId!);
+    final showContactInfo = ApiConfig.validStatus.contains(req!.status);
+    final sellerPhone = req!.sellerPhone?.trim() ?? '';
+    final buyerPhone = req!.buyerPhone?.trim() ?? '';
 
     return Scaffold(
       appBar: AppBar(title: const Text('جزئیات درخواست')),
@@ -404,7 +855,9 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                     ),
                     child: Center(
                       child: Text(
-                        req!.items.first.categoryIcon,
+                        req!.items.isEmpty
+                            ? "U"
+                            : req!.items.first.categoryIcon,
                         style: GoogleFonts.notoColorEmoji(fontSize: 24),
                       ),
                     ),
@@ -415,7 +868,9 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          req!.items.first.categoryName,
+                          req!.items.isEmpty
+                              ? "U"
+                              : req!.items.first.categoryName,
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w800,
@@ -424,7 +879,9 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          req!.items.first.subCategoryName,
+                          req!.items.isEmpty
+                              ? "U"
+                              : req!.items.first.subCategoryName,
                           style: const TextStyle(
                             color: Colors.white70,
                             fontSize: 13,
@@ -533,6 +990,10 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                                 ],
                               ],
                             ),
+                            if (isBuyer &&
+                                showContactInfo &&
+                                sellerPhone.isNotEmpty)
+                              _phoneRow(sellerPhone),
                           ],
                         ),
                       ),
@@ -541,7 +1002,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                 ],
               ),
             ),
-            if (req?.status == "accepted") ...[
+            if (showContactInfo) ...[
               SizedBox(height: 16),
               AppCard(
                 child: Column(
@@ -597,6 +1058,8 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                                   ),
                                 ],
                               ),
+                              if (!isBuyer && buyerPhone.isNotEmpty)
+                                _phoneRow(buyerPhone),
                             ],
                           ),
                         ),
@@ -617,7 +1080,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                   ),
                   const SizedBox(height: 12),
                   for (int i = 0; i < size; i++)
-                    _locationCard(i, _address[i].text),
+                    _locationCard(i, _address[i].text, req?.status ?? ''),
                   SizedBox(height: 12),
                   widget.editMode
                       ? ElevatedButton(
@@ -676,8 +1139,11 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                           icon: Icons.receipt_rounded,
                         ),
                         ...req?.offers.mapIndexed(
-                              (i, o) =>
-                                  _offerCard(o, i != req!.offers.length - 1),
+                              (i, o) => _offerCard(
+                                o,
+                                i != req!.offers.length - 1,
+                                req!.status,
+                              ),
                             ) ??
                             [],
                       ],
@@ -691,6 +1157,18 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                   )
                 : SizedBox.shrink(),
             const SizedBox(height: 24),
+            if (req != null && req!.offers.isNotEmpty) ...[
+              GradientButton(
+                label: ' ارتباط با ${isBuyer ? "فروشنده" : "خریدار"}',
+                icon: Icons.chat_bubble,
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ChatScreen(offer: req!.offers.first),
+                  ),
+                ),
+              ),
+              SizedBox(height: 12),
+            ],
             if (canBuy)
               GradientButton(
                 label: 'ثبت درخواست خرید',
@@ -701,12 +1179,15 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
               GradientButton(
                 label: 'پرداخت',
                 icon: Icons.shopping_cart_checkout_rounded,
-                onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text("پیاده سازی نشده است"),
-                    backgroundColor: AppColors.error,
-                  ),
-                ),
+                loading: _paying,
+                onPressed: _paying ? null : () => _startPayment(app),
+              )
+            else if (isBuyer && req!.status == 'purchase')
+              GradientButton(
+                label: 'محصول دریافت شد',
+                icon: Icons.shopping_cart_checkout_rounded,
+                loading: _completing,
+                onPressed: _completing ? null : _complete,
               )
             else if (isBuyer && req!.status != 'open')
               _infoBox('این درخواست در حال حاضر در دسترس نیست.')
@@ -884,10 +1365,18 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                         }).toList(),
                         selectedItemBuilder: (context) =>
                             req.address.map<Widget>((String value) {
+                              final locs = value.split(ApiConfig.delimeter);
                               return Container(
                                 alignment: Alignment.centerLeft,
                                 child: Text(
-                                  value,
+                                  locs
+                                      .take(
+                                        (max(
+                                          2,
+                                          locs.length - 4,
+                                        )).clamp(0, locs.length),
+                                      )
+                                      .join(),
                                   maxLines: 1, // Only selected item has 2 lines
                                   overflow: TextOverflow.ellipsis,
                                   softWrap: true,
@@ -959,6 +1448,26 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
       const SnackBar(
         content: Text('درخواست خرید ثبت شد. منتظر تأیید فروشنده باشید.'),
         backgroundColor: AppColors.success,
+      ),
+    );
+  }
+
+  Widget _phoneRow(String phone) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        children: [
+          const Icon(Icons.phone_rounded, size: 14, color: AppColors.primary),
+          const SizedBox(width: 6),
+          Text(
+            faNum(phone),
+            style: const TextStyle(
+              color: AppColors.textMuted,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1046,21 +1555,90 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     );
   }
 
-  Widget _locationCard(int idx, String address) {
+  Future<void> _copyAddress(String address) async {
+    if (address.trim().isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: address));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('آدرس کپی شد ✅'),
+        backgroundColor: AppColors.success,
+      ),
+    );
+  }
+
+  Future<void> _openRoute(double? lat, double? lng) async {
+    if (lat == null || lng == null) return;
+    final webUrl = 'https://nshn.ir/?lat=$lat&lng=$lng';
+    final url = Platform.isAndroid
+        ? 'intent://nshn.ir/?lat=$lat&lng=$lng#Intent;scheme=http;package=org.rajman.neshan.traffic.tehran.navigator;S.browser_fallback_url=$webUrl;end'
+        : webUrl;
+    try {
+      final launched = await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && Platform.isAndroid) {
+        await launchUrl(
+          Uri.parse(webUrl),
+          mode: LaunchMode.externalApplication,
+        );
+      }
+    } catch (_) {
+      if (Platform.isAndroid) {
+        await launchUrl(
+          Uri.parse(webUrl),
+          mode: LaunchMode.externalApplication,
+        );
+      }
+    }
+  }
+
+  Widget _copyAddressButton(VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: AppColors.primarySoft,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Icon(
+          Icons.copy_rounded,
+          size: 16,
+          color: AppColors.primary,
+        ),
+      ),
+    );
+  }
+
+  Widget _locationCard(int idx, String address, String status) {
+    final isBuyer = context.watch<AppState>().isBuyer;
+    final locs = address.split(ApiConfig.delimeter);
+
     if (widget.editMode) {
       return Stack(
         children: [
           Column(
             children: [
-              TextField(
-                controller: _address.isNotEmpty ? _address[idx] : null,
-                minLines: 1,
-                maxLines: 5,
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  color: Colors.black,
-                  height: 2,
-                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _address.isNotEmpty ? _address[idx] : null,
+                      minLines: 1,
+                      maxLines: 5,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        color: Colors.black,
+                        height: 2,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _copyAddressButton(() => _copyAddress(_address[idx].text)),
+                ],
               ),
               if (req!.latitude.isNotEmpty && req!.longitude.isNotEmpty) ...[
                 const SizedBox(height: 8),
@@ -1113,40 +1691,69 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
         ],
       );
     }
+    final showFullAddress = !isBuyer || ApiConfig.validStatus.contains(status);
+    final displayAddress = showFullAddress
+        ? address
+        : locs.take((max(2, locs.length - 1)).clamp(0, locs.length)).join();
+    final lat = req!.latitude.elementAtOrNull(idx);
+    final lng = req!.longitude.elementAtOrNull(idx);
     return Column(
       children: [
-        Text(
-          address,
-          style: const TextStyle(
-            fontSize: 13.5,
-            height: 1.7,
-            color: Colors.black,
-          ),
-        ),
-        if (req!.latitude.isNotEmpty && req!.longitude.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppColors.bgAlt,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                displayAddress,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  height: 1.7,
+                  color: Colors.black,
+                ),
+              ),
             ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.my_location_rounded,
-                  size: 16,
-                  color: AppColors.primary,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'مختصات: ${faNum((req!.latitude.elementAtOrNull(idx) ?? 0).toStringAsFixed(4))}، ${faNum((req!.longitude.elementAtOrNull(idx) ?? 0).toStringAsFixed(4))}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.textMuted,
+            const SizedBox(width: 8),
+            _copyAddressButton(() => _copyAddress(displayAddress)),
+          ],
+        ),
+        if (lat != null &&
+            lng != null &&
+            req!.latitude.isNotEmpty &&
+            req!.longitude.isNotEmpty &&
+            (!isBuyer || ApiConfig.validStatus.contains(status))) ...[
+          const SizedBox(height: 8),
+          GestureDetector(
+            onTap: () => _openRoute(lat, lng),
+            child: Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.bgAlt,
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.my_location_rounded,
+                    size: 16,
+                    color: AppColors.primary,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'مختصات: ${faNum(lat.toStringAsFixed(4))}، ${faNum(lng.toStringAsFixed(4))}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ),
+                  const Icon(
+                    Icons.open_in_new_rounded,
+                    size: 16,
+                    color: AppColors.primary,
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -1154,8 +1761,9 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     );
   }
 
-  Widget _offerCard(RequestOffer offer, bool addDivider) {
+  Widget _offerCard(RequestOffer offer, bool addDivider, String status) {
     bool isBuyer = context.read<AppState>().isBuyer;
+    final locs = offer.address.split(ApiConfig.delimeter);
     return Column(
       children: [
         Row(
@@ -1248,7 +1856,12 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
             Icon(Icons.location_on_rounded, size: 12),
             Expanded(
               child: Text(
-                offer.address,
+                (!isBuyer || ApiConfig.validStatus.contains(status))
+                    ? offer.address
+                    : locs
+                          .take((max(2, locs.length - 1)).clamp(0, locs.length))
+                          .join(),
+
                 softWrap: true,
                 style: const TextStyle(
                   fontSize: 13.5,

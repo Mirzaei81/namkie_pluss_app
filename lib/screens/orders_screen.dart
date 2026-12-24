@@ -3,9 +3,11 @@ import 'package:namaki_plus/models/recycle_request.dart';
 import 'package:namaki_plus/screens/chat_screen.dart';
 import 'package:namaki_plus/screens/request_detail_screen.dart';
 import 'package:namaki_plus/services/requests_service.dart';
+import 'package:namaki_plus/services/seen_offers_service.dart';
 import 'package:namaki_plus/services/ticket_service.dart';
 import 'package:provider/provider.dart';
 
+import '../config/api_config.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -20,19 +22,57 @@ class OrdersScreen extends StatefulWidget {
 }
 
 class _OrdersScreenState extends State<OrdersScreen> {
-  int _tab = 0; // 0 active, 1 completed
+  int _tab = 0; // 0 accepted/paid, 1 open requests, 2 completed
+  Map<String, Set<String>> _seenOfferIds = {};
+  bool _seenLoaded = false;
+  bool _initialTabSet = false;
+
   @override
   void initState() {
     super.initState();
     _load();
   }
 
+  bool _applyDefaultTab({bool requireLoaded = true}) {
+    if (_initialTabSet || !mounted) return false;
+    final state = Provider.of<AppState>(context, listen: false);
+    if (requireLoaded && !state.mineLoaded) return false;
+    final hasInProgress = state.mine.any(
+      (o) => o.status == 'accepted' || o.status == 'paid',
+    );
+    _tab = hasInProgress ? 0 : 1;
+    _initialTabSet = true;
+    return true;
+  }
+
   Future<void> _load() async {
     final state = Provider.of<AppState>(context, listen: false);
     if (state.mine.isEmpty && !state.mineLoaded) {
-      state.loadMineRequests();
+      try {
+        await state.loadMineRequests();
+      } catch (_) {
+        // Fall through so the default tab can still be chosen.
+      }
+      if (!mounted) return;
+      if (_applyDefaultTab(requireLoaded: false)) {
+        setState(() {});
+      }
+    } else {
+      _applyDefaultTab();
     }
+    await _refreshSeenOfferIds();
+  }
+
+  Future<void> _refreshSeenOfferIds() async {
+    final state = Provider.of<AppState>(context, listen: false);
+    final seen = await SeenOffersService.instance.seenForRequests(
+      state.mine.map((o) => o.id),
+    );
     if (!mounted) return;
+    setState(() {
+      _seenOfferIds = seen;
+      _seenLoaded = true;
+    });
   }
 
   void _rmRequest(BuildContext context, RecycleRequest req) {
@@ -88,13 +128,18 @@ class _OrdersScreenState extends State<OrdersScreen> {
   @override
   Widget build(BuildContext context) {
     final app = Provider.of<AppState>(context);
-    final active = app.mine
-        .where((o) => o.status != 'completed' && o.status != 'rejected')
+    final inProgress = app.mine
+        .where((o) => o.status == 'accepted' || o.status == 'paid')
         .toList();
-    final done = app.mine
-        .where((o) => o.status == 'completed' || o.status == 'rejected')
+    final openRequests = app.mine
+        .where((o) => !ApiConfig.validStatus.contains(o.status))
         .toList();
-    final list = _tab == 0 ? active : done;
+    final completed = app.mine.where((o) => o.status == 'completed').toList();
+    final list = _tab == 0
+        ? inProgress
+        : _tab == 1
+        ? openRequests
+        : completed;
 
     return Scaffold(
       appBar: AppBar(
@@ -107,9 +152,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
             padding: const EdgeInsets.all(12),
             child: Row(
               children: [
-                _tabBtn(0, 'جاری', active.length),
-                const SizedBox(width: 10),
-                _tabBtn(1, 'تکمیل/لغو شده', done.length),
+                _tabBtn(0, 'در حال پردازش', inProgress.length),
+                const SizedBox(width: 8),
+                _tabBtn(1, 'درخواست باز', openRequests.length),
+                const SizedBox(width: 8),
+                _tabBtn(2, 'تکمیل شده', completed.length),
               ],
             ),
           ),
@@ -123,19 +170,36 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         : EmptyState(
                             icon: Icons.receipt_long_rounded,
                             title: _tab == 0
-                                ? 'سفارش جاری ندارید'
-                                : 'سابقه‌ای نیست',
+                                ? 'سفارش در حال پردازشی ندارید'
+                                : _tab == 1
+                                ? 'درخواست بازی ندارید'
+                                : 'سفارش تکمیل‌شده‌ای ندارید',
                             subtitle: 'سفارش‌های شما اینجا نمایش داده می‌شوند.',
                           )
                   : ListView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                       itemCount: list.length,
-                      itemBuilder: (context, i) => _OrderCard(
-                        order: list[i],
-                        callback: (RecycleRequest req) {
-                          _rmRequest(context, req);
-                        },
-                      ),
+                      itemBuilder: (context, i) {
+                        final order = list[i];
+                        final seen =
+                            _seenOfferIds[order.id] ?? const <String>{};
+                        final newOffersCount = _seenLoaded
+                            ? order.offers
+                                  .where(
+                                    (o) =>
+                                        o.id.isNotEmpty && !seen.contains(o.id),
+                                  )
+                                  .length
+                            : 0;
+                        return _OrderCard(
+                          order: order,
+                          newOffersCount: newOffersCount,
+                          onSeenChanged: _refreshSeenOfferIds,
+                          callback: (RecycleRequest req) {
+                            _rmRequest(context, req);
+                          },
+                        );
+                      },
                     ),
             ),
           ),
@@ -159,12 +223,18 @@ class _OrdersScreenState extends State<OrdersScreen> {
               color: selected ? AppColors.primary : AppColors.divider,
             ),
           ),
-          child: Text(
-            '$label (${faNum('$count')})',
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: 13,
-              color: selected ? Colors.white : AppColors.textMuted,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '$label (${faNum('$count')})',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                  color: selected ? Colors.white : AppColors.textMuted,
+                ),
+              ),
             ),
           ),
         ),
@@ -176,7 +246,14 @@ class _OrdersScreenState extends State<OrdersScreen> {
 class _OrderCard extends StatelessWidget {
   final RecycleRequest order;
   final Function callback;
-  const _OrderCard({required this.order, required this.callback});
+  final int newOffersCount;
+  final VoidCallback onSeenChanged;
+  const _OrderCard({
+    required this.order,
+    required this.callback,
+    required this.newOffersCount,
+    required this.onSeenChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -189,33 +266,74 @@ class _OrderCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: AppCard(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) =>
-                RequestDetailScreen(requestId: order.id, editMode: false),
-          ),
-        ),
+        onTap: () async {
+          await SeenOffersService.instance.markOffersSeen(
+            order.id,
+            order.offers.map((o) => o.id),
+          );
+          if (!context.mounted) return;
+          await Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) =>
+                  RequestDetailScreen(requestId: order.id, editMode: false),
+            ),
+          );
+          onSeenChanged();
+        },
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
             Row(
               children: [
-                Container(
-                  width: 50,
-                  height: 50,
-                  decoration: BoxDecoration(
-                    color: AppColors.primarySoft,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Center(
-                    child: Text(
-                      order.items.isEmpty
-                          ? "t"
-                          : order.items.first.categoryIcon,
-                      style: const TextStyle(fontSize: 26),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 50,
+                      height: 50,
+                      decoration: BoxDecoration(
+                        color: AppColors.primarySoft,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Center(
+                        child: Text(
+                          order.items.isEmpty
+                              ? "t"
+                              : order.items.first.categoryIcon,
+                          style: const TextStyle(fontSize: 26),
+                        ),
+                      ),
                     ),
-                  ),
+                    if (newOffersCount > 0)
+                      Positioned(
+                        top: -6,
+                        right: -6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                          constraints: const BoxConstraints(
+                            minWidth: 20,
+                            minHeight: 20,
+                          ),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: AppColors.error,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.white, width: 1.5),
+                          ),
+                          child: Text(
+                            faNum('$newOffersCount'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              height: 1,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -521,35 +639,35 @@ class _OrderCard extends StatelessWidget {
           ),
         );
       } else {
-        // buttons.add(
-        //   OutlinedButton.icon(
-        //     onPressed: () async {
-        //       Navigator.of(context).push(
-        //         MaterialPageRoute(
-        //           builder: (_) => ChatScreen(offer: order.offers.first),
-        //         ),
-        //       );
-        //     },
-        //     icon: const Icon(
-        //       Icons.chat_bubble,
-        //       size: 18,
-        //       color: AppColors.primary,
-        //     ),
-        //     label: Text(
-        //       'گفت و گو با فروشنده',
-        //       style: TextStyle(color: AppColors.primary),
-        //     ),
-        //     style: OutlinedButton.styleFrom(
-        //       minimumSize: const Size.fromHeight(46),
-        //       overlayColor: AppColors.primary,
-        //       textStyle: TextStyle(color: AppColors.primary),
-        //       side: const BorderSide(
-        //         width: 2.0,
-        //         color: AppColors.primary, // Your desired border color
-        //       ),
-        //     ),
-        //   ),
-        // );
+        buttons.add(
+          OutlinedButton.icon(
+            onPressed: () async {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ChatScreen(offer: order.offers.first),
+                ),
+              );
+            },
+            icon: const Icon(
+              Icons.chat_bubble,
+              size: 18,
+              color: AppColors.primary,
+            ),
+            label: Text(
+              'گفت و گو با ${isSeller ? "خریدار" : "فروشنده"}',
+              style: TextStyle(color: AppColors.primary),
+            ),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(46),
+              overlayColor: AppColors.primary,
+              textStyle: TextStyle(color: AppColors.primary),
+              side: const BorderSide(
+                width: 2.0,
+                color: AppColors.primary, // Your desired border color
+              ),
+            ),
+          ),
+        );
       }
     }
     if (buttons.isNotEmpty) {
@@ -699,6 +817,12 @@ class _OrderCard extends StatelessWidget {
         break;
       case 'paid':
         label = 'پرداخت‌شده';
+        color = AppColors.teal;
+        bg = AppColors.tealSoft;
+        break;
+
+      case 'accepted':
+        label = 'پذیرفته‌شده';
         color = AppColors.teal;
         bg = AppColors.tealSoft;
         break;

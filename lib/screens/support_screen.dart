@@ -1,9 +1,11 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:namaki_plus/models/ticket.dart';
 import 'package:namaki_plus/screens/ticket_screen..dart';
 import 'package:namaki_plus/services/ticket_service.dart';
 import 'package:namaki_plus/utils.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -62,11 +64,18 @@ class _SupportScreenState extends State<SupportScreen> {
                   ),
                 ),
               )
-            : ListView.builder(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
-                itemCount: app.tickets.length,
-                itemBuilder: (context, i) =>
-                    _TicketCard(ticket: app.tickets[i]),
+            : Column(
+                children: [
+                  PhoneNumberNotice(),
+                  Expanded(
+                    child: ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
+                      itemCount: app.tickets.length,
+                      itemBuilder: (context, i) =>
+                          _TicketCard(ticket: app.tickets[i]),
+                    ),
+                  ),
+                ],
               ),
       ),
     );
@@ -106,6 +115,62 @@ class _SupportScreenState extends State<SupportScreen> {
         ),
       ),
     );
+  }
+}
+
+class PhoneNumberNotice extends StatelessWidget {
+  const PhoneNumberNotice({super.key});
+
+  // Full text you might build dynamically. Only phone numbers become clickable.
+  static const String _fullText = '  ';
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.orange.shade50,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.warning),
+      ),
+      child: RichText(
+        textAlign: TextAlign.right,
+        textDirection: TextDirection.rtl,
+        maxLines: 2,
+        text: TextSpan(
+          children: [
+            TextSpan(
+              text: "برای ارتباط هر چه سریعتر میتوانید به شماره ",
+              style: _baseStyle,
+            ),
+            TextSpan(
+              text: " 02182803166 ",
+              style: _baseStyle.copyWith(
+                fontWeight: FontWeight.bold,
+                decoration: TextDecoration.underline,
+              ),
+              recognizer: TapGestureRecognizer()
+                ..onTap = () => _callPhone("02182803166"),
+            ),
+            TextSpan(text: "تماس بگیرید", style: _baseStyle),
+          ],
+        ),
+      ),
+    );
+  }
+
+  TextStyle get _baseStyle => TextStyle(
+    fontSize: 14,
+    color: AppColors.warning,
+    fontWeight: FontWeight.w600,
+  );
+
+  Future<void> _callPhone(String number) async {
+    final uri = Uri(scheme: 'tel', path: number);
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri);
+    }
   }
 }
 

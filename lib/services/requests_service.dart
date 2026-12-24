@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import '../config/api_config.dart';
+import '../models/payment.dart';
 import '../models/recycle_request.dart';
 import 'api_client.dart';
 import 'package:path/path.dart' as path;
@@ -175,6 +176,15 @@ class RequestsService {
         'photos': req.photos,
       },
     );
+    print({
+      'items': items,
+      'latitude': req.latitude.toList(),
+      'longitude': req.longitude.toList(),
+      'address': req.address.toList(),
+      'note': req.note,
+      'scheduled_at': req.scheduledAt,
+      'photos': req.photos,
+    });
     return get(res["id"]);
   }
 
@@ -266,6 +276,30 @@ class RequestsService {
 
   Future<void> accept(String id) async {
     await ApiClient.instance.post('${ApiConfig.requestDetail}$id/accept');
+  }
+
+  /// Pay for an accepted offer.
+  ///
+  /// When [useWallet] is false the backend initializes a gateway payment for
+  /// the full offer price. When [useWallet] is true the backend pays from the
+  /// wallet and, if the balance is insufficient, initializes a gateway payment
+  /// only for the remaining offset (`price - wallet balance`).
+  Future<PaymentInitResponse> purchase(
+    String id, {
+    required String offerId,
+    bool useWallet = false,
+    String? description,
+  }) async {
+    final res = await ApiClient.instance.post(
+      '${ApiConfig.requestDetail}$id/purchase',
+      body: {
+        'offer_id': offerId,
+        'use_wallet': useWallet,
+        if (description != null) 'description': description,
+      },
+      retry: false,
+    );
+    return PaymentInitResponse.fromJson(res);
   }
 
   Future<void> complete(String id, {num? finalWeight, num? finalPrice}) async {

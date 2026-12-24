@@ -316,7 +316,7 @@ class PinPainter extends CustomPainter {
     // Define the path for the speech bubble
     Path path = Path();
     double cornerRadius = 12;
-    double arrowHeight = 10;
+    double arrowHeight = 4;
     double arrowWidth = 15;
 
     // Draw rounded rectangle

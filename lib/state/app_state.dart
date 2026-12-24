@@ -1,15 +1,21 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:namaki_plus/models/payment.dart';
 import 'package:namaki_plus/models/recycle_request.dart';
 import 'package:namaki_plus/models/ticket.dart';
 import 'package:namaki_plus/models/user.dart';
 import 'package:namaki_plus/services/api_client.dart';
 import 'package:namaki_plus/services/chat_service.dart';
+import 'package:namaki_plus/services/payment_service.dart';
 import 'package:namaki_plus/services/ticket_service.dart';
 import '../models/models.dart';
 import '../services/local_store.dart';
 import '../models/category.dart' as cat;
 import '../config/api_config.dart';
 import '../services/requests_service.dart';
+import '../theme/app_theme.dart';
+
+final GlobalKey<ScaffoldMessengerState> appScaffoldMessengerKey =
+    GlobalKey<ScaffoldMessengerState>();
 
 class AppState extends ChangeNotifier {
   final LocalStore store = LocalStore();
@@ -24,16 +30,43 @@ class AppState extends ChangeNotifier {
   List<RecycleRequest> req = [];
   List<RecycleRequest> mine = [];
   List<Ticket> tickets = [];
+  num balance = 0;
+  List<PaymentTransaction> walletTransactions = [];
+  bool walletLoaded = false;
+
+  void _showServerConnectionError() {
+    final messenger = appScaffoldMessengerKey.currentState;
+    if (messenger == null) return;
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('خطا در اتصال به سرور اینترنت خود را برسی کنید'),
+        backgroundColor: AppColors.error,
+      ),
+    );
+  }
 
   Future<void> bootstrap() async {
+    await loadCategories();
     await store.init();
-    if (store.categories.isEmpty || kDebugMode) {
-      await loadCategories();
-    } else {
-      categories = store.categories;
-    }
     await store.autoConfirmOverdue();
+    if (isLoggedIn) {
+      await loadWallet();
+    }
     notifyListeners();
+  }
+
+  Future<void> loadWallet() async {
+    try {
+      final wallet = await PaymentService.instance.wallet();
+      balance = wallet.balance;
+      walletTransactions = wallet.transactions;
+      walletLoaded = true;
+      notifyListeners();
+    } catch (e, s) {
+      debugPrint('loadWallet failed: $e\n$s');
+      _showServerConnectionError();
+    }
   }
 
   Future<void> loadCategories() async {
@@ -44,11 +77,11 @@ class AppState extends ChangeNotifier {
       categories = items
           .map((e) => cat.Category.fromJson(e as Map<String, dynamic>, subitem))
           .toList();
-      await store.seed();
-      await store.saveCategories(categories);
+      print("categories are ${categories.toString()}");
       notifyListeners();
     } catch (e, s) {
-      print(s);
+      debugPrint('loadCategories failed: $e\n$s');
+      _showServerConnectionError();
     }
   }
 
@@ -61,17 +94,27 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> loadMineRequests() async {
-    var reqs = await RequestsService.instance.list();
-    mine = reqs;
-    mineLoaded = true;
-    notifyListeners();
+    try {
+      var reqs = await RequestsService.instance.list();
+      mine = reqs;
+      mineLoaded = true;
+      notifyListeners();
+    } catch (e, s) {
+      debugPrint('loadMineRequests failed: $e\n$s');
+      _showServerConnectionError();
+    }
   }
 
   Future<void> loadAllRequests() async {
-    var reqs = await RequestsService.instance.list(all: isBuyer);
-    req = reqs;
-    reqLoaded = true;
-    notifyListeners();
+    try {
+      var reqs = await RequestsService.instance.list(all: isBuyer);
+      req = reqs;
+      reqLoaded = true;
+      notifyListeners();
+    } catch (e, s) {
+      debugPrint('loadAllRequests failed: $e\n$s');
+      _showServerConnectionError();
+    }
   }
 
   Future<AppUser> login({required User user}) async {
@@ -94,6 +137,7 @@ class AppState extends ChangeNotifier {
     await store.autoConfirmOverdue();
     await loadMineRequests();
     await loadAllRequests();
+    await loadWallet();
     notifyListeners();
   }
 
@@ -261,9 +305,15 @@ class AppState extends ChangeNotifier {
   Future<void> loadTickets() async {
     ticketLoading = true;
     notifyListeners();
-    final res = await TicketService.instance.getTickets();
-    tickets = res;
-    ticketLoading = false;
-    notifyListeners();
+    try {
+      final res = await TicketService.instance.getTickets();
+      tickets = res;
+    } catch (e, s) {
+      debugPrint('loadTickets failed: $e\n$s');
+      _showServerConnectionError();
+    } finally {
+      ticketLoading = false;
+      notifyListeners();
+    }
   }
 }

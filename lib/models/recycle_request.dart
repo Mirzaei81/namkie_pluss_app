@@ -46,7 +46,9 @@ class RequestOffer {
     buyerRatingCount: (j['buyer_rating_count'] is num)
         ? j['buyer_rating'] as num
         : null,
-    address: ApiConfig.isSupabase ? j["address"]["address"] : j["address"],
+    address: ApiConfig.isSupabase
+        ? j["address"]["address"]
+        : j["address"] ?? "",
     price: (j['price'] ?? 0) as num,
     weight: (j['weight'] ?? 0) as num,
     message: j['last_message']?.toString(),
@@ -63,6 +65,20 @@ class RequestOffer {
 
   @override
   int get hashCode => Object.hash(id, createdAt);
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'request_id': requestId,
+    'buyer_id': buyerId,
+    'buyer_name': buyerName,
+    'buyer_rating': buyerRating,
+    'buyer_rating_count': buyerRatingCount,
+    'price': price,
+    'weight': weight,
+    'address': address,
+    'last_message': message,
+    'status': status,
+    'created_at': createdAt,
+  };
 }
 
 class RecycleRequestItem {
@@ -138,9 +154,12 @@ class RecycleRequest {
   final String userId;
   final String? sellerId;
   final String? sellerName;
+  final String? sellerPhone;
   final String? buyerId;
   final String? buyerName;
+  final String? buyerPhone;
   final String status; // pending|accepted|in_progress|completed|cancelled
+  final num unseenCount;
   num? estimatedWeight;
   final num? estimatedPrice;
   final num? finalPrice;
@@ -171,14 +190,17 @@ class RecycleRequest {
     required this.userId,
     this.sellerId,
     this.sellerName,
+    this.sellerPhone,
     this.buyerId,
     this.buyerName,
+    this.buyerPhone,
     required this.status,
     this.estimatedWeight,
     this.estimatedPrice,
     this.finalWeight,
     this.finalPrice,
     this.commissionAmount,
+    this.unseenCount = 0,
     this.note,
     required this.latitude,
     required this.longitude,
@@ -210,6 +232,9 @@ class RecycleRequest {
       sellerName: ApiConfig.isSupabase
           ? j["seller"]["name"]
           : j['seller_name']?.toString(),
+      sellerPhone: ApiConfig.isSupabase
+          ? (j["seller"]?["phone"] ?? j['seller_phone'])?.toString()
+          : (j['seller_phone'] ?? j["seller"]?["phone"])?.toString(),
       sellerRatingAverge: ApiConfig.isSupabase
           ? j["seller"]["rating_avg"]
           : j["buyer_avg"],
@@ -228,6 +253,9 @@ class RecycleRequest {
       buyerName: ApiConfig.isSupabase
           ? (j["buyer"]?["name"] ?? "").toString()
           : j['buyer_name']?.toString(),
+      buyerPhone: ApiConfig.isSupabase
+          ? (j["buyer"]?["phone"] ?? j['buyer_phone'])?.toString()
+          : (j['buyer_phone'] ?? j["buyer"]?["phone"])?.toString(),
       status: (j['status'] ?? 'pending').toString(),
       estimatedWeight: (j['estimated_weight'] is num)
           ? j['estimated_weight'] as num
@@ -238,6 +266,9 @@ class RecycleRequest {
       finalWeight: (j['final_weight'] is num) ? j['final_weight'] as num : null,
       finalPrice: (j['final_price'] is num) ? j['final_price'] as num : null,
       note: j['note']?.toString(),
+      unseenCount: (j['unseen_message_count'] is num)
+          ? j['unseen_message_count']
+          : 0,
       latitude: ApiConfig.isSupabase
           ? LinkedHashSet.from(
               (j['recycle_requests_address'] as List<dynamic>)
@@ -296,4 +327,39 @@ class RecycleRequest {
         return status;
     }
   }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'user_id': userId,
+    'seller_id': sellerId,
+    'seller_name': sellerName,
+    'seller_phone': sellerPhone,
+    'buyer_id': buyerId,
+    'buyer_name': buyerName,
+    'buyer_phone': buyerPhone,
+    'status': status,
+    'estimated_weight': estimatedWeight,
+    'estimated_price': estimatedPrice,
+    'final_weight': finalWeight,
+    'final_price': finalPrice,
+    'commission_amount': commissionAmount,
+    'title': title,
+    'note': note,
+    'latitude': latitude.toList(),
+    'longitude': longitude.toList(),
+    'address': address.toList(),
+    'total_amount': totalAmount,
+    'commission': commission,
+    'net_amount': netAmount,
+    'items': items.map((e) => e.toJson()).toList(),
+    'offers': offers.map((e) => e.toJson()).toList(),
+    'photos': photos,
+    'scheduled_at': scheduledAt,
+    'created_at': createdAt,
+    'completed_at': completedAt,
+    'seller_rating_avg': sellerRatingAverge,
+    'seller_rating_count': sellerRatingCount,
+    'buyer_rating_avg': buyerRatingAverge,
+    'buyer_rating_count': buyerRatingCount,
+  };
 }

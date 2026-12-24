@@ -5,6 +5,9 @@ import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/widgets.dart';
+import 'chat_screen.dart';
+import 'request_detail_screen.dart';
+import 'ticket_screen..dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -33,19 +36,47 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           ? const EmptyState(
               icon: Icons.notifications_off_rounded,
               title: 'اعلانی ندارید',
-              subtitle: 'اعلان‌های جدید اینجا نمایش داده می‌شوند.')
+              subtitle: 'اعلان‌های جدید اینجا نمایش داده می‌شوند.',
+            )
           : ListView.builder(
               padding: const EdgeInsets.all(16),
               itemCount: items.length,
-              itemBuilder: (context, i) => _NotifTile(n: items[i]),
+              itemBuilder: (context, i) => _NotifTile(
+                n: items[i],
+                onTap: () => _openNotification(context, items[i]),
+              ),
             ),
     );
+  }
+
+  void _openNotification(BuildContext context, AppNotification n) {
+    final refId = n.refId?.trim() ?? '';
+    if (refId.isEmpty) return;
+    Widget? page;
+    switch (n.type) {
+      case 'chat':
+        page = ChatScreen(requestId: refId, title: n.title);
+        break;
+      case 'ticket':
+        page = TicketScreen(ticketId: refId, title: n.title);
+        break;
+      case 'offer':
+        page = RequestDetailScreen(requestId: refId, editMode: false);
+        break;
+      case 'order':
+        page = RequestDetailScreen(requestId: refId, editMode: false);
+        break;
+      default:
+        return;
+    }
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page!));
   }
 }
 
 class _NotifTile extends StatelessWidget {
   final AppNotification n;
-  const _NotifTile({required this.n});
+  final VoidCallback? onTap;
+  const _NotifTile({required this.n, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -80,14 +111,17 @@ class _NotifTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: AppCard(
+        onTap: onTap,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
               width: 44,
               height: 44,
-              decoration:
-                  BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(12),
+              ),
               child: Icon(icon, color: color),
             ),
             const SizedBox(width: 12),
@@ -95,19 +129,31 @@ class _NotifTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(n.title,
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 13.5)),
+                  Text(
+                    n.title,
+                    style: const TextStyle(
+                      color: Colors.black,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                    ),
+                  ),
                   const SizedBox(height: 4),
-                  Text(n.body,
-                      style: const TextStyle(
-                          color: AppColors.textMuted,
-                          fontSize: 12.5,
-                          height: 1.6)),
+                  Text(
+                    n.body,
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 12.5,
+                      height: 1.6,
+                    ),
+                  ),
                   const SizedBox(height: 6),
-                  Text(_timeAgo(n.createdAt),
-                      style: const TextStyle(
-                          color: AppColors.textLight, fontSize: 11)),
+                  Text(
+                    _timeAgo(n.createdAt),
+                    style: const TextStyle(
+                      color: AppColors.textLight,
+                      fontSize: 11,
+                    ),
+                  ),
                 ],
               ),
             ),

@@ -5,6 +5,7 @@
 // ============================================================
 import 'dart:convert';
 import 'package:namaki_plus/models/ticket.dart';
+import 'package:namaki_plus/services/notification_service.dart';
 import 'package:namaki_plus/services/ticket_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/category.dart' as c;
@@ -49,11 +50,11 @@ class LocalStore {
   // -------- init --------
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
-    _loadAll();
     currentUserId = _prefs!.getString(_kCurrentUser);
+    await _loadAll();
   }
 
-  void _loadAll() {
+  Future<void> _loadAll() async {
     users = _read(_kUsers, (j) => AppUser.fromJson(j));
     requests = _read(_kRequests, (j) => CollectionRequest.fromJson(j));
     orders = _read(_kOrders, (j) => Order.fromJson(j));
@@ -66,6 +67,18 @@ class LocalStore {
       _kCategories,
       (j) => c.Category.fromJson(j, j["subcats"]),
     );
+    try {
+      final remote = await NotificationService.instance.getNotifications();
+      notifications = remote.map((n) {
+        if (n.userId.isEmpty && currentUserId != null) {
+          n.userId = currentUserId!;
+        }
+        return n;
+      }).toList();
+      await _save(_kNotifs, notifications);
+    } catch (_) {
+      // Keep locally cached notifications when the server is unreachable.
+    }
   }
 
   List<T> _read<T>(String key, T Function(Map<String, dynamic>) f) {
@@ -489,6 +502,11 @@ class LocalStore {
       notifications.where((n) => n.userId == userId && !n.read).length;
 
   Future<void> markAllRead(String userId) async {
+    try {
+      await NotificationService.instance.markAllRead();
+    } catch (_) {
+      // Still mark cached notifications read when the server is unreachable.
+    }
     for (final n in notifications) {
       if (n.userId == userId) n.read = true;
     }

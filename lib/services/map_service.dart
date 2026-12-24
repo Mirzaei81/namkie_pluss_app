@@ -13,6 +13,7 @@ import 'package:namaki_plus/services/local_store.dart';
 import 'package:namaki_plus/state/app_state.dart';
 import 'package:namaki_plus/theme/app_theme.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class MapRequestResult {
   final String address;
@@ -59,9 +60,9 @@ class MapRequestResult {
     required this.geom,
   });
 
-  factory MapRequestResult.fromJson(Map<String, dynamic> json) {
+  factory MapRequestResult.fromJson(Map<String, dynamic> json, Geom geom) {
     return MapRequestResult(
-      address: json['address'] ?? '',
+      address: json['formatted_address'] ?? '',
       postalAddress: json['postal_address'] ?? '',
       addressCompact: json['address_compact'] ?? '',
       primary: json['primary'] ?? '',
@@ -80,7 +81,7 @@ class MapRequestResult {
       last: json['last'] ?? '',
       plaque: json['plaque'] ?? '',
       postalCode: json['postal_code'] ?? '',
-      geom: Geom.fromJson(json['geom']),
+      geom: geom,
     );
   }
 
@@ -130,8 +131,7 @@ class Geom {
 
 class MapService {
   //Refactor to fetch from server
-  String APIKEY =
-      "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2In0.eyJhdWQiOiI0MDc1NyIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2IiwiaWF0IjoxNzgxNTUxOTk2LCJuYmYiOjE3ODE1NTE5OTYsImV4cCI6MTc4Mzc5ODM5Niwic3ViIjoiIiwic2NvcGVzIjpbImJhc2ljIl19.CXA2EzjYbY90Maqxawn1yoWi9lw4--Hm3ifoVM1c8MvfFdC7HHzYBCy25r_5apQjdDErePp7PLybWcPRTQcgMSXPsv_oxjSMdBOccX0ukriS9AyUA908fxOgZlSWX1QPbrsBQxm8HFfRjECNQECTj124bhB3sdpOufhfdMUbN2unrb7t1-Rkivrte3EKTbs4QCR-T5TYzE7klNdkYV4N9OTkihhMnL_mtHFBryAh8ldfbDYKskYLaHnERKI3U7cIt45RjLKaX1S_1X70bPd4vtGTLbCks4qgn-fLzHt-p3qIQrAqgsfcrx4oJGmFqrgGBKW-4ngLraMdytidaPZWKQ";
+  String APIKEY = "service.d95b7e3300fe4752ae67a29ddefe32c9";
   MapService._();
   final LocalStore store = LocalStore();
   static final MapService instance = MapService._();
@@ -158,13 +158,16 @@ class MapService {
       );
     }
     final res = await ApiClient.instance.get(
-      "/reverse",
-      query: {'lat': loc.latitude, 'lon': loc.longitude},
-      header: {'x-api-key': APIKEY},
-      url: "https://map.ir/",
+      "/v5/reverse",
+      query: {'lat': loc.latitude, 'lng': loc.longitude},
+      header: {'Api-Key': APIKEY},
+      url: "https://api.neshan.org",
     );
     store.addMapCall();
-    return MapRequestResult.fromJson(res);
+    return MapRequestResult.fromJson(
+      res,
+      Geom(type: "lat_lng", coordinates: [loc.toString()]),
+    );
   }
 
   Future<LatLng> requestLatLng(String address) async {
@@ -176,9 +179,9 @@ class MapService {
       );
     }
     final res = await ApiClient.instance.post(
-      "/search/v2",
-      header: {'x-api-key': APIKEY},
-      url: "https://map.ir/",
+      "/v5/reverse",
+      header: {'Api-Key': APIKEY},
+      url: "https://api.neshan.org",
     );
     store.addMapCall();
     if (res["value"].length == 0) {
@@ -297,12 +300,11 @@ class MapService {
                     children: [
                       TileLayer(
                         urlTemplate:
-                            "https://map.ir/shiveh/xyz/1.0.0/Shiveh:Shiveh@EPSG:3857@png/{z}/{x}/{y}.png"
-                            "?x-api-key=eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2In0.eyJhdWQiOiI0MDc1NyIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2IiwiaWF0IjoxNzgxNTUxOTk2LCJuYmYiOjE3ODE1NTE5OTYsImV4cCI6MTc4Mzc5ODM5Niwic3ViIjoiIiwic2NvcGVzIjpbImJhc2ljIl19.CXA2EzjYbY90Maqxawn1yoWi9lw4--Hm3ifoVM1c8MvfFdC7HHzYBCy25r_5apQjdDErePp7PLybWcPRTQcgMSXPsv_oxjSMdBOccX0ukriS9AyUA908fxOgZlSWX1QPbrsBQxm8HFfRjECNQECTj124bhB3sdpOufhfdMUbN2unrb7t1-Rkivrte3EKTbs4QCR-T5TYzE7klNdkYV4N9OTkihhMnL_mtHFBryAh8ldfbDYKskYLaHnERKI3U7cIt45RjLKaX1S_1X70bPd4vtGTLbCks4qgn-fLzHt-p3qIQrAqgsfcrx4oJGmFqrgGBKW-4ngLraMdytidaPZWKQ",
+                            "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+                        userAgentPackageName: 'com.recyclemarket.trade',
                         tileProvider: CachedTileProvider(
                           // maxStale keeps the tile cached for the given Duration and
-                          // tries to revalidate the next time it gets requested
-                          maxStale: const Duration(days: 30),
+                          // tries to revalidate the next time it gets requested maxStale: const Duration(days: 30),
                           store: HiveCacheStore(
                             path,
                             hiveBoxName: 'HiveCacheStore',

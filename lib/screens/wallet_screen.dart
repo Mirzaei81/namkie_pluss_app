@@ -13,7 +13,6 @@ class WalletScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
-    final user = app.user;
     final txs = app.myWalletTxs();
 
     return Scaffold(
@@ -50,7 +49,7 @@ class WalletScreen extends StatelessWidget {
                   textBaseline: TextBaseline.alphabetic,
                   children: [
                     Text(
-                      formatPrice(user?.walletBalance ?? 0),
+                      formatPrice(app.balance),
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 30,
@@ -205,7 +204,7 @@ class WalletScreen extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'موجودی قابل برداشت: ${formatPrice(user.walletBalance)} ریال',
+              'موجودی قابل برداشت: ${formatPrice(app.balance)} ریال',
               style: const TextStyle(
                 color: AppColors.textMuted,
                 fontSize: 12.5,
@@ -295,7 +294,7 @@ class WalletScreen extends StatelessWidget {
                   );
                   return;
                 }
-                if (amt <= 0 || amt > user.walletBalance) {
+                if (amt <= 0 || amt > app.balance) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       content: Text('مبلغ نامعتبر یا بیش از موجودی است'),

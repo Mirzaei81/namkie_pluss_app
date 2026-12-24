@@ -39,7 +39,7 @@ class ApiClient {
   static final ApiClient instance = ApiClient._();
 
   late SharedPreferences _prefs;
-  String? _token;
+  static String? _token;
   bool _initialized = false;
 
   Future<void> init() async {
@@ -191,6 +191,7 @@ class ApiClient {
             request.fields['chunkSize'] = chunk.length.toString();
             request.fields['fileSize'] = query["fileSize"].toString();
             request.headers.addAll(headers); // Add chunk as multipart file
+            print(request.headers);
             final multipartFile = http.MultipartFile.fromBytes(
               'chunk',
               chunk,
@@ -200,10 +201,7 @@ class ApiClient {
             streamResp = await request.send();
             debugPrint(streamResp.statusCode.toString());
             if (streamResp.statusCode != 200 && streamResp.statusCode != 201) {
-              final res = await Response.fromStream(streamResp);
-              throw Exception(
-                'Chunk $i failed with status: ${streamResp.statusCode} ${res.body}',
-              );
+              print(streamResp.statusCode);
             }
             i += 1;
           }
@@ -213,6 +211,7 @@ class ApiClient {
               onProgress?.call(chunk);
             });
           }
+          return {"success": true};
         } else {
           final encoded = body == null
               ? null
@@ -253,7 +252,7 @@ class ApiClient {
       }
 
       // 401 → clear token (caller may re-login)
-      if (res.statusCode == 401) {
+      if (res.statusCode == 401 && res.request?.url.host != 'map.ir') {
         await clearToken();
       }
 

@@ -1,3 +1,7 @@
 {
+<<<<<<< HEAD
     "cmake.sourceDirectory": "/home/mirza/Projects/RecycleLink_/RecycleLink_Final/namaki_plus_app_source/flutter_app/windows"
+=======
+    "cmake.sourceDirectory": "/home/mirza/Projects/namaki_plus_app_source/windows"
+>>>>>>> b5a813e (Fresh start)
 }

@@ -31,6 +31,7 @@ class NamakiApp extends StatelessWidget {
       create: (_) => AppState()..bootstrap(),
       builder: (context, child) => MaterialApp(
         title: 'نمکی پلاس',
+        scaffoldMessengerKey: appScaffoldMessengerKey,
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
         locale: const Locale('fa', 'IR'),

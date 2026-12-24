@@ -10,9 +10,11 @@ class ApiConfig {
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
     defaultValue: 'https://namakiplus.ir',
-    // 10.0.2.2:3000
+    // 10.0.2.2:4000
   );
   static const isSupabase = false;
+  static const validStatus = ["completed", "paid", "accepted"];
+  static const delimeter = '،';
 
   /// Base URL for Socket.IO connection
   static const String wsUrl = String.fromEnvironment(
@@ -71,7 +73,7 @@ class ApiConfig {
   static const ticket = "/api/public/ticket/";
 
   static const notificationsList = '/api/notifications';
-  static const notificationsRead = '/api/notifications/read';
+  static const notificationsRead = '/api/notifications/mark-all-read';
 
   static const walletWithdraw = '/api/payments/wallet/withdraw';
   static const requestsAccepted = '/api/requests/accepted';

@@ -14,15 +14,19 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 
 class ChatScreen extends StatefulWidget {
-  final RequestOffer offer;
+  final RequestOffer? offer;
+  final String? requestId;
   final String? title;
   final bool isTicket;
   const ChatScreen({
     super.key,
-    required this.offer,
+    this.offer,
+    this.requestId,
     this.title,
     this.isTicket = false,
-  });
+  }) : assert(offer != null || requestId != null);
+
+  String get chatId => offer?.id ?? requestId!;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -48,13 +52,13 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     final s = SocketService.instance;
     if (!s.isConnected) s.connect();
-    s.joinChat(widget.offer.id);
+    s.joinChat(widget.chatId);
 
     _chatSub = s.chatStream
         .where(
           (m) =>
               (m['request_id'] ?? m['requestId'] ?? '').toString() ==
-              widget.offer.id,
+              widget.chatId,
         )
         .listen((m) {
           if (!mounted) return;
@@ -64,14 +68,14 @@ class _ChatScreenState extends State<ChatScreen> {
           setState(() => _messages.add(msg));
           _scrollToBottom();
           // Mark as read immediately if we're viewing the chat
-          ChatService.instance.markRead(widget.offer.id);
+          ChatService.instance.markRead(widget.chatId);
         });
 
     _typingSub = s.typingStream
         .where(
           (m) =>
               (m['request_id'] ?? m['requestId'] ?? '').toString() ==
-              widget.offer.id,
+              widget.chatId,
         )
         .listen((m) {
           if (!mounted) return;
@@ -89,7 +93,7 @@ class _ChatScreenState extends State<ChatScreen> {
         .where(
           (m) =>
               (m['request_id'] ?? m['requestId'] ?? '').toString() ==
-              widget.offer.id,
+              widget.chatId,
         )
         .listen((_) {
           // could update read receipts on previous messages
@@ -106,7 +110,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _typingDebounce?.cancel();
     _typingStopTimer?.cancel();
     try {
-      SocketService.instance.leaveChat(widget.offer.id);
+      SocketService.instance.leaveChat(widget.chatId);
     } catch (_) {}
     _ctrl.dispose();
     _scroll.dispose();
@@ -120,7 +124,7 @@ class _ChatScreenState extends State<ChatScreen> {
     });
     try {
       List<ChatMessage> msgs;
-      msgs = await ChatService.instance.history(widget.offer.id);
+      msgs = await ChatService.instance.history(widget.chatId);
       if (!mounted) return;
       setState(() {
         _messages
@@ -129,7 +133,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _loading = false;
       });
       _scrollToBottom();
-      ChatService.instance.markRead(widget.offer.id);
+      ChatService.instance.markRead(widget.chatId);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -155,7 +159,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final text = _ctrl.text.trim();
     if (text.isEmpty || _sending) return;
     setState(() => _sending = true);
-    widget.offer.message = text;
+    widget.offer?.message = text;
     _ctrl.clear();
     try {
       // Optimistic
@@ -164,7 +168,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _messages.add(
           ChatMessage(
             id: 'tmp_${DateTime.now().millisecondsSinceEpoch}',
-            requestId: widget.offer.id,
+            requestId: widget.chatId,
             fromUserId: myId,
             text: text,
             createdAt: DateTime.now().toIso8601String(),
@@ -172,7 +176,7 @@ class _ChatScreenState extends State<ChatScreen> {
         );
       });
       _scrollToBottom();
-      await ChatService.instance.send(widget.offer.id, text);
+      await ChatService.instance.send(widget.chatId, text);
       setState(() {
         _loading = false;
         _sending = false;
@@ -191,9 +195,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _onChanged(String _) {
     _typingDebounce?.cancel();
-    ChatService.instance.typing(widget.offer.id, typing: true);
+    ChatService.instance.typing(widget.chatId, typing: true);
     _typingDebounce = Timer(const Duration(seconds: 2), () {
-      ChatService.instance.typing(widget.offer.id, typing: false);
+      ChatService.instance.typing(widget.chatId, typing: false);
     });
   }
 

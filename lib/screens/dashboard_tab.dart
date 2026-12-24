@@ -1,5 +1,8 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:namaki_plus/config/api_config.dart';
 import 'package:namaki_plus/models/category.dart';
 import 'package:namaki_plus/utils.dart';
 import 'package:namaki_plus/models/recycle_request.dart';
@@ -95,7 +98,7 @@ class DashboardTab extends StatelessWidget {
                       _verifyBanner(context),
                     if (!isBuyer && user?.isVerified != true)
                       const SizedBox(height: 14),
-                    _statRow(user),
+                    _statRow(app.balance, user),
                   ],
                 ),
               ),
@@ -357,12 +360,12 @@ class DashboardTab extends StatelessWidget {
     );
   }
 
-  Widget _statRow(AppUser? u) {
+  Widget _statRow(num balance, AppUser? u) {
     return Row(
       children: [
         _stat(
           'کیف‌پول',
-          '${formatPrice(u?.walletBalance ?? 0)} ریال',
+          '${formatPrice(balance)} ریال',
           Icons.account_balance_wallet_rounded,
         ),
         const SizedBox(width: 12),
@@ -606,7 +609,7 @@ class _RequestCard extends StatelessWidget {
             ),
             child: Center(
               child: Text(
-                req.items.first.categoryIcon,
+                req.items.isEmpty ? 'نا معلوم' : req.items.first.categoryIcon,
                 style: GoogleFonts.notoColorEmoji(fontSize: 24),
               ),
             ),
@@ -620,7 +623,7 @@ class _RequestCard extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        '${req.items.first.categoryName} • ${req.items.first.subCategoryName}',
+                        '${(req.items.isEmpty ? "نا معلوم" : req.items.first.categoryName)} • ${(req.items.isEmpty ? "نا معلوم" : req.items.first.subCategoryName)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -652,7 +655,7 @@ class _RequestCard extends StatelessWidget {
                       color: Colors.black,
                     ),
                     const SizedBox(width: 3),
-                    _locationCard(0, req.address.first, req),
+                    _locationCard(0, req.address.first, req, context),
                   ],
                 ),
               ],
@@ -677,12 +680,24 @@ String _getPrice(RecycleRequest req) {
   return '${formatPrice(price)} ریال';
 }
 
-Widget _locationCard(int idx, String address, RecycleRequest req) {
+Widget _locationCard(
+  int idx,
+  String address,
+  RecycleRequest req,
+  BuildContext context,
+) {
+  final isBuyer = context.watch<AppState>().isBuyer;
+  final locs = address.split(ApiConfig.delimeter);
+
   return Expanded(
     child: Column(
       children: [
         Text(
-          address,
+          (!isBuyer || ApiConfig.validStatus.contains(req.status))
+              ? address
+              : locs
+                    .take((max(2, locs.length - 1)).clamp(0, locs.length))
+                    .join(),
           softWrap: true,
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
@@ -750,6 +765,11 @@ Widget statusPill(String status) {
       bg = AppColors.infoSoft;
       break;
     case 'paid':
+      label = 'پرداخت‌شده';
+      color = AppColors.teal;
+      bg = AppColors.tealSoft;
+      break;
+    case 'purchase':
       label = 'پرداخت‌شده';
       color = AppColors.teal;
       bg = AppColors.tealSoft;

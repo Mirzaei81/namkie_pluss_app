@@ -313,7 +313,8 @@ class AppNotification {
   String userId;
   String title;
   String body;
-  String type; // info | success | warning | payment | order
+  String type; // chat | ticket | request
+  String? refId;
   bool read;
   String createdAt;
 
@@ -323,6 +324,7 @@ class AppNotification {
     required this.title,
     required this.body,
     this.type = 'info',
+    this.refId,
     this.read = false,
     String? createdAt,
   }) : createdAt = createdAt ?? DateTime.now().toIso8601String();
@@ -333,18 +335,22 @@ class AppNotification {
     'title': title,
     'body': body,
     'type': type,
+    'ref_id': refId,
     'read': read,
     'createdAt': createdAt,
   };
 
   factory AppNotification.fromJson(Map<String, dynamic> j) => AppNotification(
-    id: j['id'].toString(),
-    userId: j['userId'].toString(),
+    id: (j['id'] ?? '').toString(),
+    userId: (j['user_id'] ?? j['userId'] ?? '').toString(),
     title: (j['title'] ?? '').toString(),
-    body: (j['body'] ?? '').toString(),
+    body: (j['body'] ?? j['message'] ?? '').toString(),
     type: (j['type'] ?? 'info').toString(),
-    read: (j['read'] ?? false) == true,
-    createdAt: j['createdAt']?.toString(),
+    refId: (j['ref_id'] ?? j['refId'])?.toString(),
+    read:
+        (j['read'] ?? j['is_read'] ?? j['isRead'] ?? false) == true ||
+        (j['read'] ?? j['is_read'] ?? j['isRead']) == 1,
+    createdAt: (j['created_at'] ?? j['createdAt'])?.toString(),
   );
 }
 

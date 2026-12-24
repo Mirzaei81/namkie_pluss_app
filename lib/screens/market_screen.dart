@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -5,12 +7,14 @@ import 'package:flutter_map_cache/flutter_map_cache.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http_cache_hive_store/http_cache_hive_store.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:namaki_plus/config/api_config.dart';
 import 'package:namaki_plus/models/recycle_request.dart';
 import 'package:namaki_plus/services/api_client.dart';
 import 'package:namaki_plus/services/map_service.dart';
 import 'package:namaki_plus/services/requests_service.dart';
 import 'package:namaki_plus/utils.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/models.dart';
 import '../services/local_store.dart';
@@ -47,9 +51,6 @@ class _MarketScreenState extends State<MarketScreen> {
       List<Marker> markers = [];
       var currentLoc = await MapService.instance.getCurrentLocation();
       path = await MapService.instance.getCachePath();
-      print(
-        '==================\ncurrent loc is $currentLoc\n==================',
-      );
       final lat = currentLoc.$1.latitude;
       final lng = currentLoc.$1.longitude;
       list = await RequestsService.instance.nearby(lat, lng);
@@ -75,15 +76,13 @@ class _MarketScreenState extends State<MarketScreen> {
                 child: CustomPaint(
                   painter: PinPainter(),
                   child: Container(
-                    padding: EdgeInsets.only(
-                      bottom: 0,
-                    ), // Space for the "pointy" part
+                    padding: EdgeInsets.all(6), // Space for the "pointy" part
                     alignment: Alignment.center,
                     child: Text(
                       req.items.first.categoryIcon,
                       textAlign: TextAlign.center,
                       style: GoogleFonts.notoColorEmoji(
-                        fontSize: 24,
+                        fontSize: 16,
                       ), // Adjusted slightly for fit
                     ),
                   ),
@@ -103,8 +102,7 @@ class _MarketScreenState extends State<MarketScreen> {
         loc = currentLoc.$1;
         _loading = false;
       });
-    } on ApiException catch (e, stacktrace) {
-      print(stacktrace);
+    } on ApiException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -116,9 +114,7 @@ class _MarketScreenState extends State<MarketScreen> {
           _loading = false;
         });
       }
-    } catch (e, stacktrace) {
-      print(e);
-      print(stacktrace);
+    } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -309,8 +305,8 @@ class _MarketScreenState extends State<MarketScreen> {
                             children: [
                               TileLayer(
                                 urlTemplate:
-                                    "https://map.ir/shiveh/xyz/1.0.0/Shiveh:Shiveh@EPSG:3857@png/{z}/{x}/{y}.png"
-                                    "?x-api-key=eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2In0.eyJhdWQiOiI0MDc1NyIsImp0aSI6IjRhNjk1NTEzMTZmZDA0M2NhYmI1YzVlMGVmNGM1NzE4M2M1ODhhODg5NTJjNjM4YzBkOWJiYzE4ZjAxZDllNjZjNThhMTIwMTA3OGIwM2U2IiwiaWF0IjoxNzgxNTUxOTk2LCJuYmYiOjE3ODE1NTE5OTYsImV4cCI6MTc4Mzc5ODM5Niwic3ViIjoiIiwic2NvcGVzIjpbImJhc2ljIl19.CXA2EzjYbY90Maqxawn1yoWi9lw4--Hm3ifoVM1c8MvfFdC7HHzYBCy25r_5apQjdDErePp7PLybWcPRTQcgMSXPsv_oxjSMdBOccX0ukriS9AyUA908fxOgZlSWX1QPbrsBQxm8HFfRjECNQECTj124bhB3sdpOufhfdMUbN2unrb7t1-Rkivrte3EKTbs4QCR-T5TYzE7klNdkYV4N9OTkihhMnL_mtHFBryAh8ldfbDYKskYLaHnERKI3U7cIt45RjLKaX1S_1X70bPd4vtGTLbCks4qgn-fLzHt-p3qIQrAqgsfcrx4oJGmFqrgGBKW-4ngLraMdytidaPZWKQ",
+                                    "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+                                userAgentPackageName: 'com.recyclemarket.trade',
                                 tileProvider: CachedTileProvider(
                                   // maxStale keeps the tile cached for the given Duration and
                                   // tries to revalidate the next time it gets requested maxStale: const Duration(days: 30),
@@ -322,6 +318,18 @@ class _MarketScreenState extends State<MarketScreen> {
 
                                 errorTileCallback: (tile, error, stackTrace) =>
                                     print("$tile , $error,$stackTrace"),
+                              ),
+                              RichAttributionWidget(
+                                attributions: [
+                                  TextSourceAttribution(
+                                    'OpenStreetMap contributors',
+                                    onTap: () => launchUrl(
+                                      Uri.parse(
+                                        'https://www.openstreetmap.org/copyright',
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                               MarkerLayer(markers: _markers),
                             ],
@@ -391,7 +399,7 @@ class _MarketCard extends StatelessWidget {
                   ),
                   child: Center(
                     child: Text(
-                      req.items.first.categoryIcon,
+                      req.items.isEmpty ? "U" : req.items.first.categoryIcon,
                       style: GoogleFonts.notoColorEmoji(fontSize: 24),
                     ),
                   ),
@@ -402,7 +410,7 @@ class _MarketCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${req.items.first.categoryName} • ${req.items.first.subCategoryName}',
+                        '${req.items.isEmpty ? "U" : req.items.first.categoryName} • ${req.items.isEmpty ? "U" : req.items.first.subCategoryName}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -462,7 +470,9 @@ class _MarketCard extends StatelessWidget {
                 const SizedBox(width: 4),
                 Expanded(
                   child: Column(
-                    children: req.address.mapIndexed(_locationCard).toList(),
+                    children: req.address
+                        .mapIndexed((i, add) => _locationCard(i, add, context))
+                        .toList(),
                   ),
                 ),
               ],
@@ -505,11 +515,18 @@ class _MarketCard extends StatelessWidget {
     );
   }
 
-  Widget _locationCard(int idx, String address) {
+  Widget _locationCard(int idx, String address, BuildContext context) {
+    final isBuyer = context.watch<AppState>().isBuyer;
+    final locs = address.split(ApiConfig.delimeter);
+
     return Column(
       children: [
         Text(
-          address,
+          !isBuyer
+              ? address
+              : locs
+                    .take((max(2, locs.length - 1)).clamp(0, locs.length))
+                    .join(),
           softWrap: true,
           maxLines: 3,
           overflow: TextOverflow.fade,
@@ -519,7 +536,9 @@ class _MarketCard extends StatelessWidget {
             color: Colors.black,
           ),
         ),
-        if (req.latitude.isNotEmpty && req.longitude.isNotEmpty) ...[
+        if (req.latitude.isNotEmpty &&
+            req.longitude.isNotEmpty &&
+            !isBuyer) ...[
           const SizedBox(height: 8),
           Container(
             padding: const EdgeInsets.all(10),
