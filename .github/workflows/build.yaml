@@ -20,11 +20,21 @@ jobs:
         with:
           distribution: 'zulu'
           java-version: '17'
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          android: false  # Keep Android SDK because the build needs it
+          tool-cache: false
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+      - name: Accept Android SDK licenses
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.0'   # Change to your Flutter version
+          flutter-version: '3.38.0'   # Change to your Flutter version
           channel: 'stable'
           cache: true
 
