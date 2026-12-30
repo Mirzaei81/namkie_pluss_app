@@ -7,6 +7,7 @@
 //   as a standalone report file, and reopens a fresh log stream
 // ============================================================
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -126,13 +127,20 @@ class ErrorReporter extends ChangeNotifier {
   static const int maxFieldLength = 20000;
   static const int maxReportFiles = 10;
   static const String _logFileName = 'namaki_debug_log.ndjson';
+  // Only read the tail of the append-only log at startup so a long-lived
+  // installation cannot block the UI isolate while parsing a huge file.
+  static const int _maxLogReadBytes = 1024 * 1024;
 
   final List<DebugLogEntry> _entries = [];
   final List<String> _pendingLines = [];
+  final Queue<Future<void> Function()> _taskQueue =
+      Queue<Future<void> Function()>();
   bool _initialized = false;
+  bool _processingTasks = false;
+  bool _notifyScheduled = false;
+  bool _isNotifying = false;
   int _sequence = 0;
   int _unseenErrors = 0;
-  Future<void> _fileQueue = Future.value();
   Directory? _baseDirOverride;
   Directory? _logsDir;
   Directory? _reportsDir;
@@ -191,25 +199,44 @@ class ErrorReporter extends ChangeNotifier {
       await _reportsDir!.create(recursive: true);
       await _loadExistingEntries();
       await _openSink();
-      notifyListeners();
+      _scheduleNotify();
     } catch (e, s) {
       debugPrint('ErrorReporter.init failed: $e\n$s');
     }
   }
 
-  /// Reads previous entries from the active log file using a stream so the
-  /// in-memory list can be restored without loading everything into prefs.
+  /// Reads the tail of the active log file into memory. Bounded to the last
+  /// ~1 MB / [maxEntries] lines so startup does not block the UI isolate.
   Future<void> _loadExistingEntries() async {
     final file = _activeLogFile;
     if (!await file.exists()) return;
     final loaded = <DebugLogEntry>[];
     try {
-      await for (final line
-          in file
-              .openRead()
-              .transform(utf8.decoder)
-              .transform(const LineSplitter())) {
-        if (line.trim().isEmpty) continue;
+      final length = await file.length();
+      if (length == 0) return;
+      final start = length > _maxLogReadBytes ? length - _maxLogReadBytes : 0;
+      final raf = await file.open();
+      List<int> bytes;
+      try {
+        await raf.setPosition(start);
+        bytes = await raf.read(length - start);
+      } finally {
+        await raf.close();
+      }
+      var text = utf8.decode(bytes, allowMalformed: true);
+      if (start > 0) {
+        // Drop a possibly partial first line when starting mid-file.
+        final firstNewline = text.indexOf('\n');
+        text = firstNewline == -1 ? '' : text.substring(firstNewline + 1);
+      }
+      final lines = const LineSplitter()
+          .convert(text)
+          .where((line) => line.trim().isNotEmpty)
+          .toList();
+      final tailLines = lines.length > maxEntries
+          ? lines.sublist(lines.length - maxEntries)
+          : lines;
+      for (final line in tailLines) {
         try {
           final decoded = jsonDecode(line);
           if (decoded is Map) {
@@ -219,6 +246,18 @@ class ErrorReporter extends ChangeNotifier {
           }
         } catch (e) {
           debugPrint('ErrorReporter: skipping invalid log line: $e');
+        }
+      }
+      // Compact the active log when it has grown past the bounded tail.
+      if (start > 0 || lines.length > maxEntries) {
+        try {
+          final compact = tailLines.join('\n');
+          await file.writeAsString(
+            compact.isEmpty ? '' : '$compact\n',
+            flush: true,
+          );
+        } catch (e, s) {
+          debugPrint('ErrorReporter: failed to compact log file: $e\n$s');
         }
       }
     } catch (e, s) {
@@ -278,7 +317,8 @@ class ErrorReporter extends ChangeNotifier {
     }
   }
 
-  void _appendLine(String line) {
+  Future<void> _writeEntry(DebugLogEntry entry) async {
+    final line = _encodeEntry(entry);
     final sink = _logSink;
     if (sink == null) {
       _pendingLines.add(line);
@@ -286,9 +326,49 @@ class ErrorReporter extends ChangeNotifier {
     }
     try {
       sink.writeln(line);
+      await sink.flush();
     } catch (e, s) {
       _pendingLines.add(line);
       debugPrint('ErrorReporter: log stream write failed: $e\n$s');
+    }
+  }
+
+  /// Queues work so heavy serialization/file I/O runs one item at a time and
+  /// yields to the event loop between items instead of blocking the UI isolate.
+  void _enqueueTask(Future<void> Function() task) {
+    _taskQueue.add(task);
+    if (!_processingTasks) {
+      _processingTasks = true;
+      // Start after the caller finishes so logging never delays the current
+      // UI/network callback synchronously.
+      scheduleMicrotask(() {
+        unawaited(_processTasks());
+      });
+    }
+  }
+
+  Future<void> _processTasks() async {
+    try {
+      while (_taskQueue.isNotEmpty) {
+        final task = _taskQueue.removeFirst();
+        try {
+          await task();
+        } catch (e, s) {
+          debugPrint('ErrorReporter: queued task failed: $e\n$s');
+        }
+        if (_taskQueue.isNotEmpty) {
+          // Give Flutter a chance to process frames/input between entries.
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
+    } finally {
+      _processingTasks = false;
+      if (_taskQueue.isNotEmpty) {
+        _processingTasks = true;
+        scheduleMicrotask(() {
+          unawaited(_processTasks());
+        });
+      }
     }
   }
 
@@ -311,7 +391,7 @@ class ErrorReporter extends ChangeNotifier {
 
   Future<T> _enqueueFileOp<T>(Future<T> Function() action) {
     final completer = Completer<T>();
-    _fileQueue = _fileQueue.then((_) async {
+    _enqueueTask(() async {
       try {
         completer.complete(await action());
       } catch (e, s) {
@@ -351,7 +431,6 @@ class ErrorReporter extends ChangeNotifier {
       isError: true,
     );
     _add(entry, isNewError: true);
-    debugPrint('[ErrorReporter] $title: $message\n$stack');
   }
 
   /// Log the input side of an HTTP request.
@@ -386,7 +465,6 @@ class ErrorReporter extends ChangeNotifier {
         isError: false,
       ),
     );
-    debugPrint('[ApiClient] → $method $url\n$details');
   }
 
   /// Log the output side of an HTTP response.
@@ -425,22 +503,40 @@ class ErrorReporter extends ChangeNotifier {
       ),
       isNewError: failed,
     );
-    debugPrint(
-      '[ApiClient] ← $method $url [$statusCode] '
-      '${duration != null ? '(${duration.inMilliseconds}ms) ' : ''}$bodyText',
-    );
+  }
+
+  /// Notifies listeners safely outside the current synchronous call stack.
+  ///
+  /// Entries can be logged while Flutter is building widgets (for example an
+  /// API request started from `initState`). Calling `notifyListeners`
+  /// synchronously there would rebuild a [ListenableBuilder] during build,
+  /// throw "setState() or markNeedsBuild() called during build", and feed that
+  /// exception back into [reportError] in an infinite loop (ANR).
+  void _scheduleNotify() {
+    if (_notifyScheduled || _isNotifying) return;
+    _notifyScheduled = true;
+    scheduleMicrotask(() {
+      _notifyScheduled = false;
+      if (_isNotifying) return;
+      _isNotifying = true;
+      try {
+        notifyListeners();
+      } finally {
+        _isNotifying = false;
+      }
+    });
   }
 
   void markSeen() {
     if (_unseenErrors == 0) return;
     _unseenErrors = 0;
-    notifyListeners();
+    _scheduleNotify();
   }
 
   Future<void> clear() {
     _entries.clear();
     _unseenErrors = 0;
-    notifyListeners();
+    _scheduleNotify();
     return _enqueueFileOp(() async {
       await _closeSink();
       if (_logsDir != null) {
@@ -508,7 +604,7 @@ class ErrorReporter extends ChangeNotifier {
       await _openSink();
       _lastReportFile = reportFile;
       await _cleanupOldReports();
-      notifyListeners();
+      _scheduleNotify();
       return reportFile;
     });
   }
@@ -546,8 +642,8 @@ class ErrorReporter extends ChangeNotifier {
       _entries.removeRange(0, _entries.length - maxEntries);
     }
     if (isNewError) _unseenErrors += 1;
-    _appendLine(_encodeEntry(entry));
-    notifyListeners();
+    _enqueueTask(() => _writeEntry(entry));
+    _scheduleNotify();
   }
 
   /// Wait for pending file writes (useful in tests and before reading file).
@@ -565,15 +661,17 @@ class ErrorReporter extends ChangeNotifier {
   @visibleForTesting
   Future<void> resetForTest() async {
     try {
-      await _fileQueue;
+      await _enqueueFileOp(() async {
+        await _closeSink();
+      }).timeout(const Duration(seconds: 2), onTimeout: () {});
     } catch (_) {}
-    await _closeSink();
+    _taskQueue.clear();
+    _processingTasks = false;
     _entries.clear();
     _pendingLines.clear();
     _initialized = false;
     _sequence = 0;
     _unseenErrors = 0;
-    _fileQueue = Future.value();
     _lastReportFile = null;
     _logsDir = null;
     _reportsDir = null;

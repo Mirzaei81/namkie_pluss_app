@@ -44,7 +44,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final pages = <Widget>[
       DashboardTab(onGoTab: _goTab),
-      OrdersScreen(key: UniqueKey()),
+      const OrdersScreen(),
       centerPage,
       const SupportScreen(),
       const ProfileScreen(),

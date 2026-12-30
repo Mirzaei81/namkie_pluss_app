@@ -61,6 +61,40 @@ void main() {
       expect(reporter.errorCount, 1);
     });
 
+    test(
+      'defers listener notifications and ignores reentrant reports',
+      () async {
+        final reporter = ErrorReporter.instance;
+        var calls = 0;
+        void listener() {
+          calls++;
+          if (calls == 1) {
+            reporter.reportError(
+              StateError('from listener'),
+              stackTrace: StackTrace.current,
+              context: 'Listener context',
+            );
+          }
+        }
+
+        reporter.addListener(listener);
+        try {
+          reporter.reportError(
+            StateError('first'),
+            stackTrace: StackTrace.current,
+            context: 'First context',
+          );
+          expect(calls, 0);
+
+          await Future<void>.delayed(Duration.zero);
+          expect(calls, 1);
+          expect(reporter.entries, hasLength(2));
+        } finally {
+          reporter.removeListener(listener);
+        }
+      },
+    );
+
     test('logs request input and response output and masks auth header', () {
       final reporter = ErrorReporter.instance;
       reporter.logApiRequest(
@@ -134,9 +168,9 @@ void main() {
 
       final logFile = reporter.activeLogFile!;
       expect(await logFile.exists(), isTrue);
-      final lines = await logFile
-          .readAsLines()
-          .then((ls) => ls.where((l) => l.trim().isNotEmpty).toList());
+      final lines = await logFile.readAsLines().then(
+        (ls) => ls.where((l) => l.trim().isNotEmpty).toList(),
+      );
       expect(lines, hasLength(2));
       final decoded = jsonDecode(lines.first) as Map<String, dynamic>;
       expect(decoded['title'], 'Persistence context');
@@ -171,29 +205,37 @@ void main() {
       expect(reporter.entries, isEmpty);
     });
 
-    test('createBugReportFile saves last stream and reopens fresh stream',
-        () async {
-      final reporter = ErrorReporter.instance;
-      reporter.reportError(Exception('first bug'), context: 'First context');
-      await reporter.flush();
+    test(
+      'createBugReportFile saves last stream and reopens fresh stream',
+      () async {
+        final reporter = ErrorReporter.instance;
+        reporter.reportError(Exception('first bug'), context: 'First context');
+        await reporter.flush();
 
-      final reportFile = await reporter.createBugReportFile();
-      expect(await reportFile.exists(), isTrue);
-      expect(reporter.lastReportFile?.path, reportFile.path);
+        final reportFile = await reporter.createBugReportFile();
+        expect(await reportFile.exists(), isTrue);
+        expect(reporter.lastReportFile?.path, reportFile.path);
 
-      final reportContent = await reportFile.readAsString();
-      expect(reportContent, contains('First context'));
-      expect(reportContent, contains('first bug'));
+        final reportContent = await reportFile.readAsString();
+        expect(reportContent, contains('First context'));
+        expect(reportContent, contains('first bug'));
 
-      // New entries should go to the reopened active log stream, not the report.
-      reporter.reportError(Exception('after rotate'), context: 'After context');
-      await reporter.flush();
+        // New entries should go to the reopened active log stream, not the report.
+        reporter.reportError(
+          Exception('after rotate'),
+          context: 'After context',
+        );
+        await reporter.flush();
 
-      final activeLines = await reporter.activeLogFile!.readAsString();
-      expect(activeLines, contains('After context'));
-      expect(activeLines, isNot(contains('First context')));
-      expect(await reportFile.readAsString(), isNot(contains('After context')));
-    });
+        final activeLines = await reporter.activeLogFile!.readAsString();
+        expect(activeLines, contains('After context'));
+        expect(activeLines, isNot(contains('First context')));
+        expect(
+          await reportFile.readAsString(),
+          isNot(contains('After context')),
+        );
+      },
+    );
   });
 
   group('ApiClient logging', () {

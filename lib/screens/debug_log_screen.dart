@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../services/directory_export_service.dart';
 import '../services/error_reporter.dart';
 import '../theme/app_theme.dart';
 import '../theme/widgets.dart';
@@ -59,11 +60,19 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
     try {
       final file = await ErrorReporter.instance.createBugReportFile();
       if (!mounted) return;
+      final fileName = file.uri.pathSegments.isNotEmpty
+          ? file.uri.pathSegments.last
+          : 'namaki_bug_report.log';
+      final exported = await DirectoryExportService.instance.exportFile(
+        sourcePath: file.path,
+        fileName: fileName,
+      );
+      if (exported == null || !mounted) return;
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text(
-            'فایل گزارش ساخته شد',
+            'فایل گزارش ذخیره شد',
             style: TextStyle(color: Colors.black),
           ),
           content: Column(
@@ -71,7 +80,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'آخرین لاگ‌ها در فایل زیر ذخیره شد و برای ارسال آماده است:',
+                'همه لاگ‌ها در پوشه انتخاب‌شده ذخیره شدند و برای ارسال آماده‌اند:',
                 style: TextStyle(color: Colors.black),
               ),
               const SizedBox(height: 10),
@@ -84,7 +93,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
                   border: Border.all(color: AppColors.divider),
                 ),
                 child: SelectableText(
-                  file.path,
+                  exported.location,
                   style: const TextStyle(
                     fontSize: 11,
                     color: Color(0xFF1F2D24),
@@ -98,7 +107,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
           actions: [
             TextButton(
               onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: file.path));
+                await Clipboard.setData(ClipboardData(text: exported.location));
                 if (!ctx.mounted) return;
                 Navigator.pop(ctx);
                 if (!mounted) return;
@@ -122,12 +131,12 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
       ErrorReporter.instance.reportError(
         e,
         stackTrace: s,
-        context: 'DebugLogScreen: createBugReportFile',
+        context: 'DebugLogScreen: exportReportFile',
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('خطا در ساخت فایل گزارش: $e'),
+          content: Text('خطا در ذخیره فایل گزارش: $e'),
           backgroundColor: AppColors.error,
         ),
       );

@@ -128,6 +128,12 @@
       "languageVersion": "3.0"
     },
     {
+      "name": "file_picker",
+      "rootUri": "file:///home/mirza/.pub-cache/hosted/pub.flutter-io.cn/file_picker-11.0.3",
+      "packageUri": "lib/",
+      "languageVersion": "3.4"
+    },
+    {
       "name": "file_selector_linux",
       "rootUri": "file:///home/mirza/.pub-cache/hosted/pub.flutter-io.cn/file_selector_linux-0.9.4",
       "packageUri": "lib/",
