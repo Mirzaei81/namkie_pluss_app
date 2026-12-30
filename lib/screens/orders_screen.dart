@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import '../config/api_config.dart';
 import '../models/models.dart';
+import '../services/error_reporter.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/widgets.dart';
@@ -50,7 +51,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
     if (state.mine.isEmpty && !state.mineLoaded) {
       try {
         await state.loadMineRequests();
-      } catch (_) {
+      } catch (e, s) {
+        ErrorReporter.instance.reportError(
+          e,
+          stackTrace: s,
+          context: 'OrdersScreen: loadMineRequests',
+        );
         // Fall through so the default tab can still be chosen.
       }
       if (!mounted) return;

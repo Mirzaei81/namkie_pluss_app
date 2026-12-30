@@ -4,6 +4,7 @@ import 'package:namaki_plus/screens/ticket_screen.dart';
 import 'package:namaki_plus/services/ticket_service.dart';
 
 import '../services/api_client.dart';
+import '../services/error_reporter.dart';
 import '../theme/app_theme.dart';
 import 'request_detail_screen.dart';
 
@@ -38,12 +39,22 @@ class _TicketsListScreenState extends State<TicketsListScreen> {
         _loading = false;
       });
     } on ApiException catch (e, stacktrace) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: stacktrace,
+        context: 'TicketsListScreen: loadTickets',
+      );
       print(stacktrace);
       setState(() {
         _loading = false;
         _error = e.message;
       });
     } catch (e, stacktrace) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: stacktrace,
+        context: 'TicketsListScreen: loadTickets',
+      );
       print(e);
       print(stacktrace);
       if (mounted) {

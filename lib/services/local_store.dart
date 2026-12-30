@@ -5,6 +5,7 @@
 // ============================================================
 import 'dart:convert';
 import 'package:namaki_plus/models/ticket.dart';
+import 'package:namaki_plus/services/error_reporter.dart';
 import 'package:namaki_plus/services/notification_service.dart';
 import 'package:namaki_plus/services/ticket_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -76,7 +77,12 @@ class LocalStore {
         return n;
       }).toList();
       await _save(_kNotifs, notifications);
-    } catch (_) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'LocalStore._loadAll notifications',
+      );
       // Keep locally cached notifications when the server is unreachable.
     }
   }
@@ -87,7 +93,12 @@ class LocalStore {
     try {
       final list = jsonDecode(raw) as List;
       return list.map((e) => f(e as Map<String, dynamic>)).toList();
-    } catch (_) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'LocalStore._read($key)',
+      );
       return [];
     }
   }
@@ -504,7 +515,12 @@ class LocalStore {
   Future<void> markAllRead(String userId) async {
     try {
       await NotificationService.instance.markAllRead();
-    } catch (_) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'LocalStore.markAllRead',
+      );
       // Still mark cached notifications read when the server is unreachable.
     }
     for (final n in notifications) {

@@ -4,6 +4,7 @@ import 'package:namaki_plus/models/recycle_request.dart';
 import 'package:namaki_plus/models/ticket.dart';
 import 'package:namaki_plus/models/user.dart';
 import 'package:namaki_plus/services/api_client.dart';
+import 'package:namaki_plus/services/error_reporter.dart';
 import 'package:namaki_plus/services/chat_service.dart';
 import 'package:namaki_plus/services/payment_service.dart';
 import 'package:namaki_plus/services/ticket_service.dart';
@@ -47,11 +48,19 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> bootstrap() async {
-    await loadCategories();
-    await store.init();
-    await store.autoConfirmOverdue();
-    if (isLoggedIn) {
-      await loadWallet();
+    try {
+      await loadCategories();
+      await store.init();
+      await store.autoConfirmOverdue();
+      if (isLoggedIn) {
+        await loadWallet();
+      }
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'AppState.bootstrap',
+      );
     }
     notifyListeners();
   }
@@ -64,6 +73,11 @@ class AppState extends ChangeNotifier {
       walletLoaded = true;
       notifyListeners();
     } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'AppState.loadWallet',
+      );
       debugPrint('loadWallet failed: $e\n$s');
       _showServerConnectionError();
     }
@@ -80,6 +94,11 @@ class AppState extends ChangeNotifier {
       print("categories are ${categories.toString()}");
       notifyListeners();
     } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'AppState.loadCategories',
+      );
       debugPrint('loadCategories failed: $e\n$s');
       _showServerConnectionError();
     }
@@ -100,6 +119,11 @@ class AppState extends ChangeNotifier {
       mineLoaded = true;
       notifyListeners();
     } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'AppState.loadMineRequests',
+      );
       debugPrint('loadMineRequests failed: $e\n$s');
       _showServerConnectionError();
     }
@@ -112,6 +136,11 @@ class AppState extends ChangeNotifier {
       reqLoaded = true;
       notifyListeners();
     } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'AppState.loadAllRequests',
+      );
       debugPrint('loadAllRequests failed: $e\n$s');
       _showServerConnectionError();
     }
@@ -309,6 +338,11 @@ class AppState extends ChangeNotifier {
       final res = await TicketService.instance.getTickets();
       tickets = res;
     } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'AppState.loadTickets',
+      );
       debugPrint('loadTickets failed: $e\n$s');
       _showServerConnectionError();
     } finally {

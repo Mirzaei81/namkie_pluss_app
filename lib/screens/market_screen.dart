@@ -10,6 +10,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:namaki_plus/config/api_config.dart';
 import 'package:namaki_plus/models/recycle_request.dart';
 import 'package:namaki_plus/services/api_client.dart';
+import 'package:namaki_plus/services/error_reporter.dart';
 import 'package:namaki_plus/services/map_service.dart';
 import 'package:namaki_plus/services/requests_service.dart';
 import 'package:namaki_plus/utils.dart';
@@ -102,7 +103,12 @@ class _MarketScreenState extends State<MarketScreen> {
         loc = currentLoc.$1;
         _loading = false;
       });
-    } on ApiException catch (e) {
+    } on ApiException catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'MarketScreen: loadRequests',
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -114,7 +120,12 @@ class _MarketScreenState extends State<MarketScreen> {
           _loading = false;
         });
       }
-    } catch (e) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'MarketScreen: loadRequests',
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

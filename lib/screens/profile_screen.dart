@@ -1,13 +1,13 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../services/error_reporter.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/widgets.dart';
+import 'debug_log_screen.dart';
 import 'login_screen.dart';
 import 'wallet_screen.dart';
 import 'verification_screen.dart';
@@ -125,6 +125,8 @@ class ProfileScreen extends StatelessWidget {
                     ),
                   ),
                   const Spacer(),
+                  const _DebugLogButton(),
+                  const SizedBox(width: 8),
                   const NotifBellInline(),
                 ],
               ),
@@ -582,37 +584,54 @@ class ProfileScreen extends StatelessWidget {
         icon: const Icon(Icons.logout_rounded),
         label: const Text('خروج از حساب'),
         onPressed: () async {
-          final ok = await showDialog<bool>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              title: const Text(
-                'خروج از حساب',
-                style: TextStyle(color: Colors.black),
-              ),
-              content: const Text(
-                'آیا از خروج اطمینان دارید؟',
-                style: TextStyle(color: Colors.black),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('انصراف'),
+          try {
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text(
+                  'خروج از حساب',
+                  style: TextStyle(color: Colors.black),
                 ),
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  style: TextButton.styleFrom(foregroundColor: AppColors.error),
-                  child: const Text('خروج'),
+                content: const Text(
+                  'آیا از خروج اطمینان دارید؟',
+                  style: TextStyle(color: Colors.black),
                 ),
-              ],
-            ),
-          );
-          if (ok != true) return;
-          await app.logout();
-          if (!context.mounted) return;
-          Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(builder: (_) => const LoginScreen()),
-            (route) => false,
-          );
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('انصراف'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.error,
+                    ),
+                    child: const Text('خروج'),
+                  ),
+                ],
+              ),
+            );
+            if (ok != true) return;
+            await app.logout();
+            if (!context.mounted) return;
+            Navigator.of(context).pushAndRemoveUntil(
+              MaterialPageRoute(builder: (_) => const LoginScreen()),
+              (route) => false,
+            );
+          } catch (e, s) {
+            ErrorReporter.instance.reportError(
+              e,
+              stackTrace: s,
+              context: 'ProfileScreen: logout',
+            );
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('خطا در خروج از حساب: $e'),
+                backgroundColor: AppColors.error,
+              ),
+            );
+          }
         },
       ),
     );
@@ -720,18 +739,35 @@ class ProfileScreen extends StatelessWidget {
                   return;
                 }
                 Navigator.pop(ctx);
-                await app.updateProfile(
-                  name: name.text.trim(),
-                  address: address.text.trim(),
-                  nationalId: nid.text.trim().isEmpty ? null : nid.text.trim(),
-                );
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('پروفایل به‌روزرسانی شد ✅'),
-                    backgroundColor: AppColors.success,
-                  ),
-                );
+                try {
+                  await app.updateProfile(
+                    name: name.text.trim(),
+                    address: address.text.trim(),
+                    nationalId: nid.text.trim().isEmpty
+                        ? null
+                        : nid.text.trim(),
+                  );
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('پروفایل به‌روزرسانی شد ✅'),
+                      backgroundColor: AppColors.success,
+                    ),
+                  );
+                } catch (e, s) {
+                  ErrorReporter.instance.reportError(
+                    e,
+                    stackTrace: s,
+                    context: 'ProfileScreen: updateProfile',
+                  );
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('خطا در به‌روزرسانی پروفایل: $e'),
+                      backgroundColor: AppColors.error,
+                    ),
+                  );
+                }
               },
             ),
           ],
@@ -748,6 +784,75 @@ class ProfileScreen extends StatelessWidget {
     if (diff.inHours < 1) return faNum('${diff.inMinutes} دقیقه پیش');
     if (diff.inDays < 1) return faNum('${diff.inHours} ساعت پیش');
     return faNum('${diff.inDays} روز پیش');
+  }
+}
+
+/// Debug icon that opens the error/HTTP log viewer. It shows a badge with the
+/// number of captured errors and failed responses.
+class _DebugLogButton extends StatelessWidget {
+  const _DebugLogButton();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: ErrorReporter.instance,
+      builder: (context, _) {
+        final count = ErrorReporter.instance.errorCount;
+        return Tooltip(
+          message:
+              'گزارش خطا و لاگ شبکه${count > 0 ? ' (${faNum('$count')} خطا)' : ''}',
+          child: GestureDetector(
+            key: const Key('profile_debug_button'),
+            onTap: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const DebugLogScreen())),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.bug_report_rounded,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+                ),
+                if (count > 0)
+                  Positioned(
+                    top: -4,
+                    left: -4,
+                    child: Container(
+                      padding: const EdgeInsets.all(5),
+                      decoration: const BoxDecoration(
+                        color: AppColors.error,
+                        shape: BoxShape.circle,
+                      ),
+                      constraints: const BoxConstraints(
+                        minWidth: 18,
+                        minHeight: 18,
+                      ),
+                      child: Text(
+                        faNum(count > 99 ? '99+' : '$count'),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 }
 

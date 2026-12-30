@@ -7,14 +7,14 @@
 // ============================================================
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform, SocketException, File;
+import 'dart:io' show Platform, SocketException;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/http.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/api_config.dart';
+import 'error_reporter.dart';
 
 class ApiException implements Exception {
   final int statusCode;
@@ -41,6 +41,10 @@ class ApiClient {
   late SharedPreferences _prefs;
   static String? _token;
   bool _initialized = false;
+
+  /// Overridable for tests; production uses a fresh [http.Client] per call.
+  @visibleForTesting
+  http.Client Function() clientFactory = http.Client.new;
 
   Future<void> init() async {
     if (_initialized) return;
@@ -156,12 +160,28 @@ class ApiClient {
   }) async {
     if (!_initialized) await init();
     final url = _uri(path, query, customUrl);
-
     final headers = header ?? _headers();
+    final requestId = ErrorReporter.instance.nextRequestId();
+    final stopwatch = Stopwatch()..start();
+    final logUrl = url.toString();
+
+    ErrorReporter.instance.logApiRequest(
+      requestId: requestId,
+      method: method,
+      url: logUrl,
+      headers: headers,
+      body: method == 'UPLOAD'
+          ? {
+              if (query != null) ...query,
+              if (body != null) 'stream': '<binary upload stream>',
+            }
+          : body,
+      extra: {if (attempt > 0) 'attempt': attempt + 1},
+    );
 
     try {
       late http.Response res;
-      final client = http.Client();
+      final client = clientFactory();
       try {
         if (method == 'GET') {
           res = await client
@@ -172,45 +192,108 @@ class ApiClient {
               .delete(url, headers: headers, body: jsonEncode(body ?? {}))
               .timeout(ApiConfig.timeout);
         } else if (method == "UPLOAD") {
-          StreamedResponse? streamResp;
-          // Upload each chunk
           var i = 0;
           var chunkread = 0;
-          await for (List<int> chunk in body) {
-            final request = http.MultipartRequest('POST', url);
-            final hash = md5.convert(chunk);
-            final hashmd5 = base64.encode(hash.bytes);
-            chunkread += chunk.length;
+          var lastStatusCode = 200;
+          try {
+            await for (List<int> chunk in body) {
+              final request = http.MultipartRequest('POST', url);
+              final hash = md5.convert(chunk);
+              final hashmd5 = base64.encode(hash.bytes);
+              chunkread += chunk.length;
+              final isLastChunk = chunkread == query!["fileSize"];
 
-            // Add chunk metadata
-            request.fields['fileName'] = query!["fileName"] as String;
-            request.fields['chunkIndex'] = i.toString();
-            request.fields['isLastchunk'] = (chunkread == query["fileSize"])
-                .toString();
-            request.fields['chunkHash'] = hashmd5;
-            request.fields['chunkSize'] = chunk.length.toString();
-            request.fields['fileSize'] = query["fileSize"].toString();
-            request.headers.addAll(headers); // Add chunk as multipart file
-            print(request.headers);
-            final multipartFile = http.MultipartFile.fromBytes(
-              'chunk',
-              chunk,
-              filename: '${query["fileName"]}.part$i',
-            );
-            request.files.add(multipartFile);
-            streamResp = await request.send();
-            debugPrint(streamResp.statusCode.toString());
-            if (streamResp.statusCode != 200 && streamResp.statusCode != 201) {
-              print(streamResp.statusCode);
+              // Add chunk metadata
+              request.fields['fileName'] = query["fileName"] as String;
+              request.fields['chunkIndex'] = i.toString();
+              request.fields['isLastchunk'] = isLastChunk.toString();
+              request.fields['chunkHash'] = hashmd5;
+              request.fields['chunkSize'] = chunk.length.toString();
+              request.fields['fileSize'] = query["fileSize"].toString();
+              request.headers.addAll(headers); // Add chunk as multipart file
+              final multipartFile = http.MultipartFile.fromBytes(
+                'chunk',
+                chunk,
+                filename: '${query["fileName"]}.part$i',
+              );
+              request.files.add(multipartFile);
+
+              final chunkRequestId = ErrorReporter.instance.nextRequestId();
+              final chunkStopwatch = Stopwatch()..start();
+              ErrorReporter.instance.logApiRequest(
+                requestId: chunkRequestId,
+                method: 'UPLOAD',
+                url: logUrl,
+                headers: headers,
+                body: {
+                  'fileName': query["fileName"],
+                  'chunkIndex': i,
+                  'chunkSize': chunk.length,
+                  'chunkHash': hashmd5,
+                  'isLastChunk': isLastChunk,
+                  'fileSize': query["fileSize"],
+                  if (attempt > 0) 'attempt': attempt + 1,
+                },
+              );
+
+              final streamResp = await request.send();
+              lastStatusCode = streamResp.statusCode;
+              final responseBody = await streamResp.stream
+                  .transform(utf8.decoder)
+                  .join();
+              ErrorReporter.instance.logApiResponse(
+                requestId: chunkRequestId,
+                method: 'UPLOAD',
+                url: logUrl,
+                statusCode: streamResp.statusCode,
+                headers: streamResp.headers,
+                body: responseBody,
+                duration: chunkStopwatch.elapsed,
+              );
+              if (streamResp.statusCode != 200 &&
+                  streamResp.statusCode != 201) {
+                ErrorReporter.instance.reportError(
+                  ApiException(
+                    streamResp.statusCode,
+                    'upload_failed',
+                    'آپلود بخش $i ناموفق بود',
+                  ),
+                  stackTrace: StackTrace.current,
+                  context: 'ApiClient: upload chunk $i failed',
+                  requestId: chunkRequestId,
+                );
+              }
+              if (responseBody.isNotEmpty) {
+                try {
+                  onProgress?.call(responseBody);
+                } catch (e, s) {
+                  ErrorReporter.instance.reportError(
+                    e,
+                    stackTrace: s,
+                    context: 'ApiClient: upload progress callback failed',
+                    requestId: chunkRequestId,
+                  );
+                }
+              }
+              i += 1;
             }
-            i += 1;
+          } catch (e, s) {
+            ErrorReporter.instance.reportError(
+              e,
+              stackTrace: s,
+              context: 'ApiClient: upload failed ($method $logUrl)',
+              requestId: requestId,
+            );
+            rethrow;
           }
-          if (streamResp != null) {
-            streamResp.stream.transform(utf8.decoder).listen((chunk) {
-              print(chunk);
-              onProgress?.call(chunk);
-            });
-          }
+          ErrorReporter.instance.logApiResponse(
+            requestId: requestId,
+            method: 'UPLOAD',
+            url: logUrl,
+            statusCode: lastStatusCode,
+            body: jsonEncode({'success': true, 'chunks': i}),
+            duration: stopwatch.elapsed,
+          );
           return {"success": true};
         } else {
           final encoded = body == null
@@ -234,12 +317,32 @@ class ApiClient {
         client.close();
       }
 
+      ErrorReporter.instance.logApiResponse(
+        requestId: requestId,
+        method: method,
+        url: logUrl,
+        statusCode: res.statusCode,
+        headers: res.headers,
+        body: res.body,
+        duration: stopwatch.elapsed,
+      );
+
       Map<String, dynamic> json;
       try {
         json = res.body.isEmpty
             ? {}
             : jsonDecode(res.body) as Map<String, dynamic>;
-      } catch (_) {
+      } catch (e, s) {
+        ErrorReporter.instance.reportError(
+          e,
+          stackTrace: s,
+          context: 'ApiClient: invalid JSON response ($method $logUrl)',
+          requestId: requestId,
+          details: {
+            'statusCode': res.statusCode,
+            'body': ErrorReporter.truncate(res.body),
+          },
+        );
         json = {
           'ok': false,
           'error': 'invalid_json',
@@ -264,7 +367,11 @@ class ApiClient {
           path,
           body: body,
           query: query,
+          header: header,
+          customUrl: customUrl,
           attempt: attempt + 1,
+          retry: retry,
+          onProgress: onProgress,
         );
       }
 
@@ -274,32 +381,77 @@ class ApiClient {
         (json['message'] ?? 'خطای ناشناخته از سرور').toString(),
         data: json,
       );
-    } on TimeoutException {
+    } on TimeoutException catch (e, s) {
       if (attempt < ApiConfig.maxRetries) {
+        ErrorReporter.instance.reportError(
+          e,
+          stackTrace: s,
+          context: 'ApiClient: timeout, retrying ($method $logUrl)',
+          requestId: requestId,
+        );
         return _request(
           method,
           path,
           body: body,
           query: query,
+          header: header,
+          customUrl: customUrl,
           attempt: attempt + 1,
+          retry: retry,
+          onProgress: onProgress,
         );
       }
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'ApiClient: timeout ($method $logUrl)',
+        requestId: requestId,
+      );
       throw ApiException(0, 'timeout', 'ارتباط با سرور برقرار نشد (timeout)');
-    } on SocketException catch (e) {
+    } on SocketException catch (e, s) {
       if (attempt < ApiConfig.maxRetries) {
+        ErrorReporter.instance.reportError(
+          e,
+          stackTrace: s,
+          context: 'ApiClient: socket error, retrying ($method $logUrl)',
+          requestId: requestId,
+        );
         await Future.delayed(Duration(milliseconds: 500 * (attempt + 1)));
         return _request(
           method,
           path,
           body: body,
           query: query,
+          header: header,
+          customUrl: customUrl,
           attempt: attempt + 1,
+          retry: retry,
+          onProgress: onProgress,
         );
       }
-      print(e.message);
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'ApiClient: no internet ($method $logUrl)',
+        requestId: requestId,
+      );
       throw ApiException(0, 'no_internet', 'اتصال اینترنت برقرار نیست $url');
-    } on http.ClientException catch (e) {
+    } on http.ClientException catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'ApiClient: client error ($method $logUrl)',
+        requestId: requestId,
+      );
       throw ApiException(0, 'client_error', e.message);
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'ApiClient: unexpected error ($method $logUrl)',
+        requestId: requestId,
+      );
+      rethrow;
     }
   }
 }

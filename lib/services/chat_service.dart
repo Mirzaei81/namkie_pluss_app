@@ -9,6 +9,7 @@ import 'package:namaki_plus/models/ticket.dart';
 
 import '../config/api_config.dart';
 import 'api_client.dart';
+import 'error_reporter.dart';
 import 'socket_service.dart';
 
 class ChatMessage {
@@ -158,7 +159,12 @@ class ChatService {
       //   } catch (_) {}
       //   if (!completer.isCompleted) completer.complete();
       // });
-    } catch (_) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'ChatService.send socket fallback',
+      );
       await sendRest(requestId, text: text);
       if (!completer.isCompleted) completer.complete();
     }

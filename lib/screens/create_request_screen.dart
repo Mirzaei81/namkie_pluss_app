@@ -12,6 +12,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:namaki_plus/models/category.dart';
 import 'package:namaki_plus/models/recycle_request.dart';
 import 'package:namaki_plus/services/api_client.dart';
+import 'package:namaki_plus/services/error_reporter.dart';
 import 'package:namaki_plus/services/map_service.dart';
 import 'package:namaki_plus/services/requests_service.dart';
 import 'package:namaki_plus/utils.dart';
@@ -110,7 +111,12 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
               _address[idx].text = result.address;
               _lat[idx] = loc.latitude;
               _lng[idx] = loc.longitude;
-            } catch (e) {
+            } catch (e, s) {
+              ErrorReporter.instance.reportError(
+                e,
+                stackTrace: s,
+                context: 'CreateRequestScreen: requestAddress',
+              );
               if (context.mounted) {
                 _address[idx].text = "ادرس برسی شود";
               }
@@ -208,9 +214,23 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
         await RequestsService.instance.create(req, items: [item.toJson()]),
       );
     } on ApiException catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'CreateRequestScreen: createRequest',
+      );
       print(s);
       _toast(e.message);
+      setState(() {
+        _loading = false;
+      });
+      return;
     } on Exception catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'CreateRequestScreen: createRequest',
+      );
       print("$e, $s");
       _toast("خطا در ثبت محصول");
       setState(() {
@@ -294,6 +314,11 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
             }
           });
         } catch (e, st) {
+          ErrorReporter.instance.reportError(
+            e,
+            stackTrace: st,
+            context: 'CreateRequestScreen: upload image',
+          );
           debugPrint(e.toString());
           debugPrint(st.toString());
           ScaffoldMessenger.of(context).showSnackBar(
@@ -307,7 +332,12 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
           );
         }
       }
-    } catch (e) {
+    } catch (e, st) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: st,
+        context: 'CreateRequestScreen: pick/upload image',
+      );
       print(e);
     }
   }

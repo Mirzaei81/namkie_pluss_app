@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../services/error_reporter.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/widgets.dart';
@@ -76,19 +77,32 @@ class _VerificationScreenState extends State<VerificationScreen> {
       _loading = true;
       _error = null;
     });
-    await app.verifySeller(
-      name: _name.text.trim(),
-      nationalId: _nationalId.text.trim(),
-      address: _address.text.trim(),
-    );
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('احراز هویت با موفقیت انجام شد ✅'),
-        backgroundColor: AppColors.success,
-      ),
-    );
-    Navigator.of(context).pop(true);
+    try {
+      await app.verifySeller(
+        name: _name.text.trim(),
+        nationalId: _nationalId.text.trim(),
+        address: _address.text.trim(),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('احراز هویت با موفقیت انجام شد ✅'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+      Navigator.of(context).pop(true);
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'VerificationScreen: verifySeller',
+      );
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'خطا در ثبت احراز هویت: $e';
+      });
+    }
   }
 
   @override

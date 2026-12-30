@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:namaki_plus/config/api_config.dart';
 
 import '../services/chat_service.dart';
+import '../services/error_reporter.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 
@@ -56,12 +57,23 @@ class _TicketChatScreenState extends State<TicketChatScreen> {
     try {
       final msgs = await ChatService.instance.ticketHistory(widget.requestId);
       final timer = Timer.periodic(ApiConfig.pullDuration, (timer) async {
-        final msgs = await ChatService.instance.ticketHistory(widget.requestId);
-        setState(() {
-          _messages
-            ..clear()
-            ..addAll(msgs);
-        });
+        try {
+          final msgs = await ChatService.instance.ticketHistory(
+            widget.requestId,
+          );
+          if (!mounted) return;
+          setState(() {
+            _messages
+              ..clear()
+              ..addAll(msgs);
+          });
+        } catch (e, s) {
+          ErrorReporter.instance.reportError(
+            e,
+            stackTrace: s,
+            context: 'TicketChatScreen: refresh ticket messages',
+          );
+        }
       });
       if (!mounted) return;
       setState(() {
@@ -72,7 +84,12 @@ class _TicketChatScreenState extends State<TicketChatScreen> {
       });
       _scrollToBottom();
       ChatService.instance.markRead(widget.requestId);
-    } catch (e) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'TicketChatScreen: loadMessages',
+      );
       if (!mounted) return;
       setState(() {
         _error = e.toString();
@@ -113,7 +130,12 @@ class _TicketChatScreenState extends State<TicketChatScreen> {
       });
       _scrollToBottom();
       await ChatService.instance.sendTicket(widget.requestId, text);
-    } catch (e) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'TicketChatScreen: sendMessage',
+      );
       if (mounted) {
         ScaffoldMessenger.of(
           context,

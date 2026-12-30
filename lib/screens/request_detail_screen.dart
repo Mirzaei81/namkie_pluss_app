@@ -11,6 +11,7 @@ import 'package:namaki_plus/config/api_config.dart';
 import 'package:namaki_plus/models/recycle_request.dart';
 import 'package:namaki_plus/screens/chat_screen.dart';
 import 'package:namaki_plus/services/api_client.dart';
+import 'package:namaki_plus/services/error_reporter.dart';
 import 'package:namaki_plus/services/map_service.dart';
 import 'package:namaki_plus/services/requests_service.dart';
 import 'package:namaki_plus/services/seen_offers_service.dart';
@@ -111,7 +112,12 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
               _address[index].text = result.address;
               _lat[index] = loc.latitude;
               _lng[index] = loc.longitude;
-            } catch (e) {
+            } catch (e, s) {
+              ErrorReporter.instance.reportError(
+                e,
+                stackTrace: s,
+                context: 'RequestDetailScreen: requestAddress',
+              );
               _address[index].text = "ادرس برسی شود";
             }
           }
@@ -177,6 +183,11 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
             setState(() => _uploadedFileUrls.add(url));
           }
         } catch (e, st) {
+          ErrorReporter.instance.reportError(
+            e,
+            stackTrace: st,
+            context: 'RequestDetailScreen: upload image',
+          );
           debugPrint(e.toString());
           debugPrint(st.toString());
           setState(() {
@@ -193,7 +204,12 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
           );
         }
       }
-    } catch (e) {
+    } catch (e, st) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: st,
+        context: 'RequestDetailScreen: pick/upload image',
+      );
       print(e);
     }
   }
@@ -266,6 +282,11 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
         });
       });
     } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'RequestDetailScreen: loadRequest',
+      );
       print(s);
       print(e);
     }
@@ -440,12 +461,22 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
         ),
       );
       await _load();
-    } on ApiException catch (e) {
+    } on ApiException catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'RequestDetailScreen: completeRequest',
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.message), backgroundColor: AppColors.error),
       );
-    } catch (e) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'RequestDetailScreen: completeRequest',
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -787,12 +818,22 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
       final app = context.read<AppState>();
       await app.loadWallet();
       await _load();
-    } on ApiException catch (e) {
+    } on ApiException catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'RequestDetailScreen: payRequest',
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.message), backgroundColor: AppColors.error),
       );
-    } catch (e) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'RequestDetailScreen: payRequest',
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1584,7 +1625,12 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
           mode: LaunchMode.externalApplication,
         );
       }
-    } catch (_) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'RequestDetailScreen: launchPaymentUrl',
+      );
       if (Platform.isAndroid) {
         await launchUrl(
           Uri.parse(webUrl),
@@ -1992,6 +2038,11 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
         ),
       );
     } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'RequestDetailScreen: updateRequest',
+      );
       print(e);
       print(s);
       ScaffoldMessenger.of(context).showSnackBar(

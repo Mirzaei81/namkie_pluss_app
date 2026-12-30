@@ -18,6 +18,7 @@ import 'package:socket_io_client/socket_io_client.dart' as IO;
 
 import '../config/api_config.dart';
 import 'api_client.dart';
+import 'error_reporter.dart';
 
 class SocketService {
   SocketService._();
@@ -120,7 +121,13 @@ class SocketService {
   void disconnect() {
     try {
       _socket?.dispose();
-    } catch (_) {}
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'SocketService.disconnect',
+      );
+    }
     _socket = null;
     _connected = false;
     _connCtrl.add(false);

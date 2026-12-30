@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:namaki_plus/config/api_config.dart';
 import 'package:namaki_plus/services/api_client.dart';
 import 'package:namaki_plus/services/auth_service.dart';
+import 'package:namaki_plus/services/error_reporter.dart';
 import 'package:namaki_plus/services/local_store.dart';
 import 'package:otp_autofill/otp_autofill.dart';
 import 'package:provider/provider.dart';
@@ -40,9 +41,16 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     _otpInteractor = OTPInteractor();
-    _otpInteractor.getAppSignature().then(
-      (value) => print('signature - $value'),
-    );
+    _otpInteractor
+        .getAppSignature()
+        .then((value) => print('signature - $value'))
+        .catchError((Object e, StackTrace s) {
+          ErrorReporter.instance.reportError(
+            e,
+            stackTrace: s,
+            context: 'LoginScreen: getAppSignature',
+          );
+        });
     super.initState();
   }
 
@@ -93,13 +101,23 @@ class _LoginScreenState extends State<LoginScreen> {
           backgroundColor: AppColors.success,
         ),
       );
-    } on ApiException catch (e) {
+    } on ApiException catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'LoginScreen: requestOtp',
+      );
       setState(() {
         _loading = false;
         _ok = false;
         _error = e.message;
       });
     } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'LoginScreen: requestOtp',
+      );
       setState(() {
         _loading = false;
         _ok = false;
@@ -131,12 +149,22 @@ class _LoginScreenState extends State<LoginScreen> {
         // ignore: use_build_context_synchronously
         context,
       ).pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
-    } on ApiException catch (e) {
+    } on ApiException catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'LoginScreen: verifyOtp',
+      );
       setState(() {
         _loading = false;
         _error = e.message;
       });
-    } catch (e) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'LoginScreen: verifyOtp',
+      );
       print(e);
       setState(() {
         _loading = false;

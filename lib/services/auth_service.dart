@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
 import '../models/user.dart';
 import 'api_client.dart';
+import 'error_reporter.dart';
 
 class OtpRequestResult {
   final bool ok;
@@ -107,7 +108,13 @@ class AuthService {
   Future<void> logout() async {
     try {
       await ApiClient.instance.post('/api/public/logout');
-    } catch (_) {}
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'AuthService.logout',
+      );
+    }
     await ApiClient.instance.clearToken();
   }
 
@@ -118,7 +125,12 @@ class AuthService {
     if (raw == null || raw.isEmpty) return null;
     try {
       return User.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-    } catch (_) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'AuthService.cachedUser',
+      );
       return null;
     }
   }

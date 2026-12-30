@@ -26,6 +26,7 @@ dependencies:
   google_fonts: ^8.1.0
   image_picker: ^1.2.2
   path: ^1.9.1
+  path_provider: ^2.1.5
   otp_autofill: ^4.1.0
   crypto: ^3.0.7
 

@@ -9,6 +9,7 @@ import 'package:namaki_plus/services/ticket_service.dart';
 import 'package:provider/provider.dart';
 
 import '../services/chat_service.dart';
+import '../services/error_reporter.dart';
 import '../services/socket_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -111,7 +112,13 @@ class _ChatScreenState extends State<ChatScreen> {
     _typingStopTimer?.cancel();
     try {
       SocketService.instance.leaveChat(widget.chatId);
-    } catch (_) {}
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'ChatScreen.dispose: leaveChat',
+      );
+    }
     _ctrl.dispose();
     _scroll.dispose();
     super.dispose();
@@ -134,7 +141,12 @@ class _ChatScreenState extends State<ChatScreen> {
       });
       _scrollToBottom();
       ChatService.instance.markRead(widget.chatId);
-    } catch (e) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'ChatScreen: loadMessages',
+      );
       if (!mounted) return;
       setState(() {
         _error = e.toString();
@@ -182,7 +194,12 @@ class _ChatScreenState extends State<ChatScreen> {
         _sending = false;
       });
       // ChatService.instance.typing(widget.offer.id, typing: false);
-    } catch (e) {
+    } catch (e, s) {
+      ErrorReporter.instance.reportError(
+        e,
+        stackTrace: s,
+        context: 'ChatScreen: sendMessage',
+      );
       if (mounted) {
         ScaffoldMessenger.of(
           context,

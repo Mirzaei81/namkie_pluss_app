@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../services/error_reporter.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/widgets.dart';
@@ -304,19 +305,36 @@ class WalletScreen extends StatelessWidget {
                   return;
                 }
                 Navigator.pop(ctx);
-                await app.requestWithdrawal(
-                  fullName: name.text.trim(),
-                  nationalId: nid.text.trim(),
-                  iban: iban.text.trim(),
-                  amount: amt,
-                );
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('درخواست برداشت ثبت شد و در حال بررسی است ✅'),
-                    backgroundColor: AppColors.success,
-                  ),
-                );
+                try {
+                  await app.requestWithdrawal(
+                    fullName: name.text.trim(),
+                    nationalId: nid.text.trim(),
+                    iban: iban.text.trim(),
+                    amount: amt,
+                  );
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'درخواست برداشت ثبت شد و در حال بررسی است ✅',
+                      ),
+                      backgroundColor: AppColors.success,
+                    ),
+                  );
+                } catch (e, s) {
+                  ErrorReporter.instance.reportError(
+                    e,
+                    stackTrace: s,
+                    context: 'WalletScreen: requestWithdrawal',
+                  );
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('خطا در ثبت درخواست برداشت: $e'),
+                      backgroundColor: AppColors.error,
+                    ),
+                  );
+                }
               },
             ),
           ],
